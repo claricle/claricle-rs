@@ -9,7 +9,7 @@
 //! eikogram-emf -> eikogram -> eikogram-svg     (EMF -> SVG)
 //! eikogram-cgm -> eikogram                     (CGM projection)
 //! eikogram-pdf -> eikogram                     (PDF projection)
-//! eikogram-postscript -> eikogram              (PostScript projection)
+//! eikogram-ps -> eikogram                      (PostScript projection)
 //! eikogram -> eikogram::raster -> eikopixel    (vector -> PNG/DIB rasterization)
 //! eikopixel-png <-> eikopixel <-> eikopixel-dib (PNG <-> DIB raster lane)
 //! eikomatrix-qr -> eikomatrix -> eikogram / eikopixel (QR lane)
@@ -49,7 +49,7 @@
 //!   composes `source -> Drawing -> target`: SVG through the `eikogram-svg`
 //!   projection, EMF through `eikogram-emf` 0.1.0, CGM through
 //!   `eikogram-cgm` 0.1.2, PDF through `eikogram-pdf` 0.1.2 (first page),
-//!   and PostScript (PS and EPS source) through `eikogram-postscript` 0.1.3
+//!   and PostScript (PS and EPS source) through `eikogram-ps` 0.1.4
 //!   (first page). CGM input accepts both the binary and the clear-text
 //!   encodings.
 //! * **Raster (`Png`, `Dib`)** — `Png <-> Dib` composes through the
@@ -538,17 +538,15 @@ fn drawing_from(bytes: &[u8], format: Format, loss: &mut LossReport) -> Result<D
         Format::Ps => {
             let source = postscript_source(bytes)?;
             let mut document =
-                eikogram_postscript::Document::parse(&source).map_err(|error| Error::Decode {
+                eikogram_ps::Document::parse(&source).map_err(|error| Error::Decode {
                     format,
                     detail: error.to_string(),
                 })?;
             // A nonempty program may finish without painting its implicit page.
             if document.pages.is_empty() && !source.trim().is_empty() {
-                document
-                    .pages
-                    .push(eikogram_postscript::Page::new(Vec::new()));
+                document.pages.push(eikogram_ps::Page::new(Vec::new()));
             }
-            let projected = eikogram_postscript::document_to_drawing(&document)
+            let projected = eikogram_ps::document_to_drawing(&document)
                 .map_err(|loss| Error::Projection { loss })?;
             loss.merge(projected.loss);
             Ok(projected.drawing)
@@ -617,7 +615,7 @@ fn drawing_to(drawing: &Drawing, format: Format) -> Result<(Vec<u8>, LossReport)
             Ok((pdf, lowered.loss))
         }
         Format::Ps => {
-            let bytes = eikogram_postscript::drawing_to_postscript(drawing)
+            let bytes = eikogram_ps::drawing_to_postscript(drawing)
                 .map_err(|loss| Error::Projection { loss })?;
             Ok((bytes, LossReport::faithful()))
         }
