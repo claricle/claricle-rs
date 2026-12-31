@@ -25,8 +25,8 @@
 //! [`conform`] takes the bytes, the source [`Format`], and an optional
 //! profile, and runs the format's Rust conformance lens
 //! (`eikogram_pdf::conform`, `eikogram_cgm::conform`,
-//! `eikogram_ps::conform`) returning a diagnostics-v1
-//! [`lens_core::Report`]. A format with no Rust lens answers
+//! `eikogram_ps::conform`, `eikogram_svg::conform`) returning a
+//! diagnostics-v1 [`lens_core::Report`]. A format with no Rust lens answers
 //! [`Error::NoConformLens`], never a fake pass.
 //!
 //! [`repair`] takes the bytes and the source [`Format`] and applies the
@@ -343,7 +343,7 @@ impl Format {
     /// (composed by [`conform`]).
     #[must_use]
     pub fn has_conform_lens(self) -> bool {
-        matches!(self, Format::Pdf | Format::Cgm | Format::Ps)
+        matches!(self, Format::Pdf | Format::Cgm | Format::Ps | Format::Svg)
     }
 }
 
@@ -504,10 +504,12 @@ pub fn supports(from: Format, to: Format) -> bool {
 /// `profile` names the profile to check; `None` runs the lens's default
 /// profile. The lenses composed are `eikogram_pdf::conform` (profiles
 /// `pdfa4`, `pdfua2`, `wtpdf`; default `structural`),
-/// `eikogram_cgm::conform` (profile `webcgm21`; default) and
+/// `eikogram_cgm::conform` (profile `webcgm21`; default),
 /// `eikogram_ps::conform` (profiles `postscript-level-1`,
 /// `postscript-level-2`, `postscript-level-3`; default resolves the source's
-/// `%%LanguageLevel` header, Level 3 when absent or outside 1..3).
+/// `%%LanguageLevel` header, Level 3 when absent or outside 1..3) and
+/// `eikogram_svg::conform` (profiles `svg_2_secure_static` and its alias
+/// `svg-secure-static`; default `svg_2_secure_static`).
 ///
 /// # Errors
 ///
@@ -515,7 +517,8 @@ pub fn supports(from: Format, to: Format) -> bool {
 /// lens (never a fake pass), [`Error::UnknownProfile`] when `profile` is
 /// not defined by the format's lens, and [`Error::Decode`] when the bytes
 /// cannot be parsed as `from` (for PostScript, a malformed binary EPS
-/// wrapper; grammar failures are findings in the returned report).
+/// wrapper; grammar failures are findings in the returned report; for SVG,
+/// malformed XML, invalid UTF-8, a NUL byte or a non-`svg` root element).
 pub fn conform(
     bytes: &[u8],
     from: Format,
@@ -551,8 +554,20 @@ pub fn conform(
             let program = eps_program(bytes)?;
             Ok(eikogram_ps::conform::validate(program, level))
         }
-        Format::Svg
-        | Format::Emf
+        Format::Svg => {
+            let profile = profile.unwrap_or(eikogram_svg::conform::PROFILE_ID);
+            eikogram_svg::conform::validate(bytes, profile).map_err(|error| match error {
+                eikogram_svg::conform::Error::Decode(detail) => Error::Decode {
+                    format: from,
+                    detail,
+                },
+                eikogram_svg::conform::Error::UnknownProfile { name } => Error::UnknownProfile {
+                    format: from,
+                    profile: name,
+                },
+            })
+        }
+        Format::Emf
         | Format::Wmf
         | Format::Png
         | Format::Dib
@@ -598,8 +613,8 @@ fn conform_profiles(format: Format) -> Vec<&'static str> {
         Format::Pdf => eikogram_pdf::conform::known_profiles(),
         Format::Cgm => vec![eikogram_cgm::conform::PROFILE_NAME],
         Format::Ps => POSTSCRIPT_PROFILES.to_vec(),
-        Format::Svg
-        | Format::Emf
+        Format::Svg => eikogram_svg::conform::known_profiles(),
+        Format::Emf
         | Format::Wmf
         | Format::Png
         | Format::Dib

@@ -176,10 +176,11 @@ pub fn definitions() -> Vec<Tool> {
             description:
                 "Run the Rust conformance lens for a format and return the diagnostics-v1 \
                           report. Formats with a lens: pdf (profiles pdfa4, pdfua2, wtpdf; default \
-                          structural), cgm (profile webcgm21) and ps (profiles postscript-level-1, \
+                          structural), cgm (profile webcgm21), ps (profiles postscript-level-1, \
                           postscript-level-2, postscript-level-3; default from the source's \
-                          %%LanguageLevel). Other formats answer a no_conform_lens error, never a \
-                          fake pass.",
+                          %%LanguageLevel) and svg (profiles svg_2_secure_static, alias \
+                          svg-secure-static; default svg_2_secure_static). Other formats answer \
+                          a no_conform_lens error, never a fake pass.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -689,7 +690,7 @@ mod tests {
             .find(|format| format["name"] == "svg")
             .expect("svg is listed");
         assert_eq!(svg["kind"], "vector");
-        assert_eq!(svg["conform_lens"], false);
+        assert_eq!(svg["conform_lens"], true);
         let qr = formats
             .iter()
             .find(|format| format["name"] == "qr")
@@ -807,5 +808,35 @@ mod tests {
             panic!("expected a tool error, got {error:?}");
         };
         assert_eq!(error.kind(), "decode");
+    }
+
+    #[test]
+    fn conform_on_svg_runs_the_secure_static_lens() {
+        let clean = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\">\
+<rect width=\"10\" height=\"10\"/></svg>";
+        let report = call_tool(
+            "claricle_conform",
+            &json!({"bytes_base64": crate::base64::encode(clean.as_bytes()), "format": "svg"}),
+        )
+        .expect("the SVG lens runs");
+        assert_eq!(report["profile"]["id"], "svg_2_secure_static");
+        assert_eq!(report["valid"], true);
+
+        let scripted = "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>";
+        let report = call_tool(
+            "claricle_conform",
+            &json!({
+                "bytes_base64": crate::base64::encode(scripted.as_bytes()),
+                "format": "svg",
+                "profile": "svg-secure-static"
+            }),
+        )
+        .expect("the SVG lens runs with the alias");
+        assert_eq!(report["profile"]["id"], "svg_2_secure_static");
+        assert_eq!(report["valid"], false);
+        assert_eq!(
+            report["diagnostics"][0]["requirement_id"],
+            "svg2.secure_static.script"
+        );
     }
 }

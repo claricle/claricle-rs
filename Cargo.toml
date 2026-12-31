@@ -16,11 +16,12 @@ readme = "README.md"
 # projections carry the gradient/opacity paint vocabulary), so every format
 # crate enables its own `gradients` feature to match.
 eikogram = { version = "0.1.4", features = ["raster", "diagnostics", "tracing"] }
-eikogram-svg = { version = "0.2.2", features = ["gradients"] }
+eikogram-svg = { version = "0.2.3", features = ["gradients"] }
 # Vector format models with an eikogram drawing projection (crates.io),
 # carrying their folded conformance lenses (`eikogram_pdf::conform`,
 # `eikogram_cgm::conform`, `eikogram_ps::conform`) composed by
-# claricle::conform.
+# claricle::conform (the SVG lens is `eikogram_svg::conform`, wired from
+# eikogram-svg 0.2.3).
 eikogram-emf = "0.1.1"
 eikogram-cgm = { version = "0.1.2", features = ["gradients"] }
 eikogram-pdf = { version = "0.1.2", features = ["gradients"] }

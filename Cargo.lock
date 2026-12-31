@@ -461,12 +461,13 @@ dependencies = [
 
 [[package]]
 name = "eikogram-svg"
-version = "0.2.2"
+version = "0.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9a7e313a436eb318e69b25820f71307b59a7dbe74970234ec02f001325562b92"
+checksum = "e42491fe85f8a5371d02234dbc58538da81f31278bf4fd19346b276e92a80bf1"
 dependencies = [
  "eikogram",
  "quick-xml",
+ "serde_json",
 ]
 
 [[package]]
