@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The Rust hub SVG repair now mirrors the Ruby safe remediation allowlist:
+  lucid_namespace_fix, inkscape_namespace_removal, remove_external_css,
+  style_promotion, enable_background_removal and malformed viewBox repair
+  in viewbox_generation, with Ruby-shaped remediation/targets/changes fix
+  details and deterministic ordering.
+
+### Added
+
 - Deterministic SVG repair in the hub: claricle::repair / RepairOutcome /
   RepairFix implements svg.illegal_character_removed,
   svg.xml_declaration_position, svg.namespace_declaration_added and
