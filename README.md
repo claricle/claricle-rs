@@ -55,6 +55,85 @@ is the same wire model the Ruby lens gems return (`claricle/lens_core`).
 
 `YES` marks a pair wired in the hub. `—` answers `Error::Unsupported`.
 
+### Conversion coverage gate and ledger
+
+The `YES`/`—` matrix above is locked to the deterministic conversion ledger
+[`tests/fixtures/conversion-matrix.tsv`](tests/fixtures/conversion-matrix.tsv)
+(claricle/claricle#193): one tab-separated row for every ordered format pair
+(all 64 pairs, including the 8 same-format `unsupported` rows), recording the
+lane and projection the pair composes through, the canonical source fixture
+its evidence uses, and the measured outcome with its loss codes.
+
+| column | values |
+|---|---|
+| `from`, `to` | format names (`svg`, `emf`, `cgm`, `pdf`, `ps`, `png`, `dib`, `qr`) |
+| `status` | `supported` (wired in the hub via `claricle::supports`) or `unsupported` |
+| `lane` | `vector`, `raster`, or `matrix` (`-` when unsupported) |
+| `projection` | `drawing->drawing`, `drawing->surface`, `surface->drawing`, `surface->surface`, `drawing->matrix`, `matrix->drawing`, `matrix->surface`, or `surface->matrix` (`-` when unsupported) |
+| `reason` | `same-format` or `no-projection` for unsupported rows, `-` otherwise |
+| `fixture` | the canonical source fixture the pair's evidence uses (`-` when unsupported) |
+| `outcome` | `faithful`, `lossy`, or `refused`, measured on that fixture (`-` when unsupported) |
+| `loss_codes` | sorted unique loss codes the conversion records, or `-` for none |
+
+`outcome` is the real hub result on the canonical programmatic source fixture:
+`faithful` succeeds with an empty `LossReport`, `lossy` succeeds with a loud
+`LossReport` carrying the recorded loss codes, and `refused` answers
+`Error::Projection` carrying the recorded loss codes (the loud projections
+documented under [Loss semantics](#loss-semantics)). The canonical fixtures
+are small builders in `tests/matrix.rs`: `simple-svg` (10x10 SVG, one red
+rectangle), `polygon-emf` and `polygon-pdf` (the hub's EMF/PDF output for the
+CGM polygon), `polygon-cgm` (binary CGM, one green-filled polygon),
+`simple-ps` (100x100 PostScript fill path), `rect-png` and `rect-dib` (8x6
+raster, one red rectangle), and `hello-world-qr` (canonical QR bytes).
+
+On those fixtures 43 of the 56 supported pairs are `faithful`, one is `lossy`
+(`svg -> pdf`: `run-device-paint`), and 12 are `refused`: `svg -> cgm`
+(`cgm-lower-draw-field`), `svg -> ps` (`empty-paint`, `run-device-paint`,
+`shape-approximated`), `svg -> qr` (`quiet-zone`), `emf -> cgm`
+(`cgm-lower-line-style`), `emf -> ps` (`paint-split`), `emf -> qr`,
+`cgm -> qr`, `pdf -> qr`, and `ps -> qr` (`empty-matrix`), `png -> qr` and
+`dib -> qr` (`module-size`), and `qr -> ps` (`shape-approximated`). The QR
+refusals are ordinary non-symbol drawings; a matrix-symbol source produced by
+`qr -> svg` / `cgm` / `pdf` / `png` / `dib` round-trips back to `qr`
+faithfully (`tests/convert.rs`). The ledger's `outcome` and `loss_codes`
+columns are the per-pair lossiness summary.
+
+`tests/matrix.rs` enforces the gate in CI as part of `cargo test --locked`:
+
+* `ledger_matches_supported_pairs` fails when the ledger's `supported` rows
+  and `claricle::supports` diverge in either direction, when a pair row is
+  missing or duplicated, or when a row's lane/projection no longer matches
+  the format classification — adding a supported pair without ledger
+  evidence fails CI.
+* `ledger_evidence_matches_real_conversions` runs every supported pair twice
+  on its canonical fixture and asserts byte-identical deterministic results,
+  non-empty output on success, and that the measured outcome and loss codes
+  equal the ledger's.
+* `readme_matrix_matches_ledger` verifies the `YES`/`—` table above against
+  the ledger.
+
+After an intentional conversion change, regenerate the ledger from the live
+conversions and review the diff:
+
+```sh
+cargo test --test matrix regenerate_conversion_ledger -- --ignored
+```
+
+### Performance smoke test
+
+The conversion matrix also carries a load-tolerant performance smoke test,
+ignored by default so normal CI (`cargo test --locked`) never runs timing
+assertions on shared or heavily loaded runners. Run it explicitly:
+
+```sh
+cargo test --test matrix conversion_matrix_within_perf_budget -- --ignored
+```
+
+It times each supported pair on its canonical fixture against a generous
+per-pair ceiling (default 10,000 ms) and a total ceiling (default 120,000 ms),
+overridable with `CLARICLE_PERF_PAIR_BUDGET_MS` and
+`CLARICLE_PERF_TOTAL_BUDGET_MS`.
+
 ### Vector lane (`svg`, `emf`, `cgm`, `pdf`, `ps`)
 
 Every ordered vector pair composes `source -> Drawing -> target` through the
