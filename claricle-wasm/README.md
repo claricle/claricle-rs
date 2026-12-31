@@ -33,7 +33,7 @@ import { convert, supports, formats, conform } from "claricle-wasm";
 ```
 
 ```js
-formats();                     // ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "qr"]
+formats();                     // ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "qr"]
 supports("svg", "png");        // true
 supports("png", "svg");        // true (raster -> vector tracing through the drawing model)
 supports("svg", "svg");        // false (same format)
@@ -74,7 +74,7 @@ import init, { convert, supports, formats, conform } from "./pkg-web/claricle_wa
 
 await init();
 
-formats();                          // ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "qr"]
+formats();                          // ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "qr"]
 const { bytes, loss } = convert(inputBytes, "svg", "png");
 ```
 
@@ -93,15 +93,16 @@ The `web` output is plain ES modules (`claricle_wasm.js` + `claricle_wasm_bg.was
 ## JavaScript API
 
 * `formats()` — the hub's format names in canonical order:
-  `["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "qr"]`.
+  `["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "qr"]`.
 * `supports(from, to)` — whether the hub converts that pair. Format names are
-  matched case-insensitively and ignore surrounding whitespace. 64 of the 72
-  distinct ordered pairs of the 9 formats are wired; same-format pairs and
+  matched case-insensitively and ignore surrounding whitespace. 169 of the 196
+  distinct ordered pairs of the 14 formats are wired; same-format pairs and
   every pair targeting `wmf` (the hub has no WMF writer) are `false`.
   An unknown format name throws `ArgumentError` (`kind: "invalid_format"`).
 * `convert(bytes, from, to)` — converts `bytes` through the hub and returns
   `{ bytes: Uint8Array, loss: { faithful, entries: [{ code, detail }] } }`.
-  Format names are `svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`, `dib`, `qr`
+  Format names are `svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`, `dib`, `jpeg`,
+  `webp`, `tiff`, `gif`, `bmp`, `qr`
   (`ps` also reads EPS source; `wmf` is a source-only vector format). Every
   supported pair either returns bytes with
   a loss report or throws a loud `ProjectionError` carrying the loss report;
@@ -120,8 +121,8 @@ The `web` output is plain ES modules (`claricle_wasm.js` + `claricle_wasm_bg.was
     e.g. `PDFA4-001`), `requirement_id`, `message`, and optional `location`,
     `disposition`, `citations`, `remediation`, `context`), and optional
     `conversion`/`coverage`. Omitting `profile` runs the lens's default
-    profile. A format with no Rust lens (SVG, EMF, WMF, PNG, DIB, QR) throws
-    `NoConformLens`; an undefined profile throws `UnknownProfile`; unparseable
+    profile. A format with no Rust lens (SVG, EMF, WMF, PNG, DIB, JPEG, WEBP, TIFF,
+    GIF, BMP, QR) throws `NoConformLens`; an undefined profile throws `UnknownProfile`; unparseable
     bytes throw `DecodeError`. For PostScript, grammar failures are findings in
     the returned report (`kind: "grammar"`, requirement
     `postscript.grammar.syntax`) rather than a thrown error.
@@ -149,8 +150,9 @@ Common loss codes, by lane:
 | vector (`svg`, `emf`, `cgm`, `pdf`, `ps`) | `run-device-paint`, `cgm-lower-draw-field`, `cgm-lower-line-style`, `shape-approximated`, `paint-split`, `empty-paint`, `operator-unsupported`, `color-space-cmyk`, `fill-rule`, `page-multiple` |
 | wmf source | `wmf-record-malformed`, `wmf-record-unsupported`, `wmf-escape-unsupported`, `wmf-version-unsupported`, `wmf-dib-version-unsupported`, `wmf-placeable-checksum-mismatch`, `wmf-map-mode-unsupported`, `wmf-scale-extent-invalid`, `wmf-object-invalid`, `wmf-object-table-full`, `wmf-stock-object-unknown`, `wmf-restore-dc-invalid`, `wmf-clip-exclude-unsupported`, `wmf-region-invert-unsupported`, `wmf-region-frame-unsupported`, `wmf-flood-fill-unsupported`, `wmf-raster-op-unsupported`, `wmf-bitmap-source-absent`, `wmf-bitmap-crop-unsupported`, `wmf-dib-unsupported`, `wmf-palette-missing`, `wmf-palette-not-selected`, `wmf-poly-invalid`, `wmf-text-glyph-index`, `wmf-text-charset-unsupported`, `wmf-text-spacing-ignored`, `wmf-text-options-unsupported`, `wmf-pen-style-unsupported`, `wmf-brush-style-unsupported`, `wmf-rop2-unsupported`, `wmf-poly-fill-mode-unsupported`, `wmf-layout-unsupported`, `wmf-playback` (`Error::Projection` on a whole-projection playback failure) |
 | matrix (`qr`) | `empty-matrix` |
-| vector -> raster (`svg`/`emf`/`cgm`/`pdf`/`ps`/`wmf` -> `png`/`dib`) | `text`, `image`, `pattern-fill`, `hatch-fill`, `clip-from-path` |
-| raster -> vector (tracing `png`/`dib` -> vector) | `partial-alpha`, `color-bands`, `small-region`, `polygon-limit`, `vertex-limit`, `color-space`, `empty-surface` |
+| vector -> raster (`svg`/`emf`/`cgm`/`pdf`/`ps`/`wmf` -> `png`/`dib`/`jpeg`/`webp`/`tiff`/`gif`/`bmp`) | `text`, `image`, `pattern-fill`, `hatch-fill`, `clip-from-path` |
+| codec raster (`jpeg`, `webp`, `tiff`, `gif`, `bmp` decode and encode) | `lossy_compression`, `alpha_dropped`, `chroma_subsampling`, `metadata_dropped`, `bit_depth_reduced`, `animation_first_frame_only`, `multi_page_first_page_only`, `associated_alpha`, `palette_quantisation`, `alpha_binarized`, `colorspace_converted`, `codec-loss` |
+| raster -> vector (tracing `png`/`dib`/`jpeg`/`webp`/`tiff`/`gif`/`bmp` -> vector) | `partial-alpha`, `color-bands`, `small-region`, `polygon-limit`, `vertex-limit`, `color-space`, `empty-surface` |
 
 See the root `README.md` for the full per-format matrix and loss rules.
 
@@ -194,8 +196,9 @@ try {
 The package ships one wasm module containing the whole hub — every format
 model and projection (`eikogram-svg`, `eikogram-emf` EMF and WMF,
 `eikogram-cgm`, `eikogram-pdf`, `eikogram-ps`, `eikopixel-png`,
-`eikopixel-dib`, `eikomatrix-qr`), the rasterization and tracing lanes, and
-the PDF/CGM/PostScript conformance lenses. There is no per-format tree
+`eikopixel-dib`, `eikopixel-jpeg`, `eikopixel-webp`, `eikopixel-tiff`,
+`eikopixel-gif`, `eikopixel-bmp`, `eikomatrix-qr`), the rasterization and
+tracing lanes, and the PDF/CGM/PostScript conformance lenses. There is no per-format tree
 shaking: `claricle_wasm_bg.wasm` is the full hub.
 
 Measured on the 0.1.0 release `wasm32-unknown-unknown` build (before the WMF
@@ -231,7 +234,7 @@ fetches it asynchronously in `init()`.
 * `js/smoke.mjs` — the Node smoke test of the built package: formats,
   supports, the raster and tracing lanes, PNG <-> DIB, SVG -> EMF, PDF/PS/EPS,
   WMF and CGM sources, the QR lane, conformance, loss reports, the error
-  mapping and every pair of the 9x9 conversion matrix.
+  mapping and every pair of the 14x14 conversion matrix.
 
 The crate is `crate-type = ["cdylib", "rlib"]` so the same source builds for
 `wasm32-unknown-unknown` and runs natively under `cargo test`.

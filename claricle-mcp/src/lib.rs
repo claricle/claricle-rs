@@ -14,7 +14,8 @@
 //! | `claricle_convert` | `{ bytes_base64, from, to }` | `{ bytes_base64, loss: { faithful, entries: [{ code, detail }] } }` |
 //! | `claricle_conform` | `{ bytes_base64, format, profile? }` | diagnostics-v1 report JSON |
 //!
-//! Format names (`svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`, `dib`, `qr`)
+//! Format names (`svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`, `dib`,
+//! `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `qr`)
 //! are matched case-insensitively; `wmf` is source-only. File bytes travel as
 //! standard base64 ([`base64`]).
 //!

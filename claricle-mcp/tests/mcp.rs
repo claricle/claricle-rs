@@ -233,7 +233,10 @@ fn claricle_formats_lists_formats_and_the_supports_matrix() {
         .collect();
     assert_eq!(
         names,
-        ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "qr"]
+        [
+            "svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif",
+            "bmp", "qr"
+        ]
     );
     let matrix = &body["conversion_matrix"];
     assert_eq!(matrix["svg"]["emf"], true);
@@ -247,6 +250,21 @@ fn claricle_formats_lists_formats_and_the_supports_matrix() {
     assert_eq!(matrix["wmf"]["png"], true);
     assert_eq!(matrix["svg"]["wmf"], false);
     assert_eq!(matrix["qr"]["wmf"], false);
+    assert_eq!(matrix["png"]["jpeg"], true);
+    assert_eq!(matrix["jpeg"]["png"], true);
+    assert_eq!(matrix["svg"]["bmp"], true);
+    assert_eq!(matrix["webp"]["tiff"], true);
+    assert_eq!(matrix["gif"]["qr"], true);
+    assert_eq!(matrix["qr"]["jpeg"], true);
+    assert_eq!(matrix["jpeg"]["jpeg"], false);
+    assert_eq!(matrix["jpeg"]["wmf"], false);
+    assert_eq!(matrix["bmp"]["wmf"], false);
+    let jpeg = formats
+        .iter()
+        .find(|format| format["name"] == "jpeg")
+        .expect("jpeg is listed");
+    assert_eq!(jpeg["kind"], "raster");
+    assert_eq!(jpeg["conform_lens"], false);
 }
 
 #[test]
@@ -264,11 +282,20 @@ fn claricle_supports_reports_pairs_and_rejects_unknown_formats() {
     let result = tool_call_result("claricle_supports", json!({"from": " SVG ", "to": "PNG"}));
     assert_eq!(result["structuredContent"]["supported"], true);
 
-    let result = tool_call_result("claricle_supports", json!({"from": "svg", "to": "bmp"}));
+    let result = tool_call_result("claricle_supports", json!({"from": "svg", "to": "heic"}));
     let error = tool_error(&result);
     assert_eq!(error["kind"], "invalid_format");
     assert_eq!(error["class"], "ArgumentError");
-    assert_eq!(error["input"], "bmp");
+    assert_eq!(error["input"], "heic");
+
+    let result = tool_call_result("claricle_supports", json!({"from": "png", "to": "jpeg"}));
+    assert_eq!(result["structuredContent"]["supported"], true);
+
+    let result = tool_call_result("claricle_supports", json!({"from": "jpeg", "to": "svg"}));
+    assert_eq!(result["structuredContent"]["supported"], true);
+
+    let result = tool_call_result("claricle_supports", json!({"from": "bmp", "to": "bmp"}));
+    assert_eq!(result["structuredContent"]["supported"], false);
 
     let result = tool_call_result("claricle_supports", json!({"from": "wmf", "to": "png"}));
     assert_eq!(result["structuredContent"]["supported"], true);

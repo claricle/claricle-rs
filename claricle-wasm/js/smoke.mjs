@@ -4,10 +4,11 @@
 // Loads the built package (claricle-wasm/pkg by default, or the path given as
 // the first argument / in CLARICLE_WASM_PKG) and exercises the hub on wasm32:
 // the format catalog and the full supports matrix, the raster lane
-// (SVG <-> PNG, PNG <-> DIB), the vector lane (EMF, PDF, PS/EPS, WMF, CGM), the
+// (SVG <-> PNG, PNG <-> DIB, and the JPEG/WebP/TIFF/GIF/BMP codecs), the
+// vector lane (EMF, PDF, PS/EPS, WMF, CGM), the
 // raster -> vector tracing lane, the QR lane, the conformance lens, the
 // loss-report shape and the structured error mapping. Every supported pair in
-// the 9x9 matrix is converted (either bytes + loss or a loud projection
+// the 14x14 matrix is converted (either bytes + loss or a loud projection
 // refusal).
 //
 // Prints one PASS/FAIL line per check and exits non-zero when any check
@@ -290,8 +291,28 @@ try {
   const emf = convert(svg, "svg", "emf").bytes;
   const png = convert(svg, "svg", "png").bytes;
   const dib = convert(png, "png", "dib").bytes;
+  const jpeg = convert(png, "png", "jpeg").bytes;
+  const webp = convert(png, "png", "webp").bytes;
+  const tiff = convert(png, "png", "tiff").bytes;
+  const gif = convert(png, "png", "gif").bytes;
+  const bmp = convert(png, "png", "bmp").bytes;
   const pdf = convert(cgm, "cgm", "pdf").bytes;
-  fixture = { svg, emf, cgm, pdf, ps, wmf: WMF_FIXTURE, png, dib, qr: QR_PNG };
+  fixture = {
+    svg,
+    emf,
+    cgm,
+    pdf,
+    ps,
+    wmf: WMF_FIXTURE,
+    png,
+    dib,
+    jpeg,
+    webp,
+    tiff,
+    gif,
+    bmp,
+    qr: QR_PNG,
+  };
   record(
     true,
     "fixtures prepare one source document per format",
@@ -312,7 +333,22 @@ try {
 check("formats returns the hub formats in canonical order", () => {
   const got = formats();
   must(Array.isArray(got), `formats() returned ${typeof got}`);
-  const expected = ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "qr"];
+  const expected = [
+    "svg",
+    "emf",
+    "cgm",
+    "pdf",
+    "ps",
+    "wmf",
+    "png",
+    "dib",
+    "jpeg",
+    "webp",
+    "tiff",
+    "gif",
+    "bmp",
+    "qr",
+  ];
   must(
     got.length === expected.length && expected.every((name, index) => got[index] === name),
     `got ${JSON.stringify(got)}`,
@@ -320,7 +356,7 @@ check("formats returns the hub formats in canonical order", () => {
   return got.join(",");
 });
 
-check("supports answers the full 9x9 matrix", () => {
+check("supports answers the full 14x14 matrix", () => {
   const names = formats();
   let supported = 0;
   let unsupported = 0;
@@ -333,14 +369,55 @@ check("supports answers the full 9x9 matrix", () => {
       else unsupported += 1;
     }
   }
-  must(supported === 64, `expected 64 supported pairs, got ${supported}`);
-  must(unsupported === 17, `expected 17 unsupported pairs, got ${unsupported}`);
+  must(supported === 169, `expected 169 supported pairs, got ${supported}`);
+  must(unsupported === 27, `expected 27 unsupported pairs, got ${unsupported}`);
   must(supports("SVG", " PNG ") === true, "format names must match case-insensitively");
   must(supports("png", "svg") === true, "raster -> vector tracing must be wired");
   must(supports("png", "dib") === true, "png -> dib must be wired");
+  must(supports("png", "jpeg") === true, "png -> jpeg must be wired");
+  must(supports("jpeg", "svg") === true, "jpeg -> svg tracing must be wired");
+  must(supports("webp", "tiff") === true, "webp -> tiff must be wired");
+  must(supports("gif", "bmp") === true, "gif -> bmp must be wired");
+  must(supports("qr", "jpeg") === true, "qr -> jpeg must be wired");
+  must(supports("jpeg", "qr") === true, "jpeg -> qr must be wired");
+  must(supports("jpeg", "jpeg") === false, "same-format jpeg must be unsupported");
   must(supports("wmf", "svg") === true, "wmf -> svg must be wired");
   must(supports("svg", "wmf") === false, "wmf must be source-only (no WMF writer)");
   return `${supported} supported, ${unsupported} unsupported`;
+});
+
+check("svg -> jpeg is lossy and jpeg -> png carries the decode loss", () => {
+  const jpeg = convert(fixture.svg, "svg", "jpeg");
+  assertLossShape(jpeg.loss, "svg -> jpeg");
+  must(jpeg.loss.faithful === false, "expected a loud loss report");
+  for (const code of ["alpha_dropped", "chroma_subsampling", "lossy_compression"]) {
+    must(
+      jpeg.loss.entries.some((entry) => entry.code === code),
+      `expected ${code}, got ${JSON.stringify(jpeg.loss.entries)}`,
+    );
+  }
+  const png = convert(jpeg.bytes, "jpeg", "png");
+  must(startsWithBytes(png.bytes, PNG_SIGNATURE), "missing PNG signature");
+  assertLossShape(png.loss, "jpeg -> png");
+  must(png.loss.faithful === false, "jpeg decode loss must compose into the conversion report");
+  must(
+    png.loss.entries.some((entry) => entry.code === "lossy_compression"),
+    `expected lossy_compression, got ${JSON.stringify(png.loss.entries)}`,
+  );
+  return `jpeg=${jpeg.bytes.length} bytes, png loss codes: ${lossCodes(png.loss)}`;
+});
+
+check("svg -> webp/tiff/gif/bmp are faithful and decode back to png", () => {
+  for (const format of ["webp", "tiff", "gif", "bmp"]) {
+    const encoded = convert(fixture.svg, "svg", format);
+    assertLossShape(encoded.loss, `svg -> ${format}`);
+    must(encoded.loss.faithful === true, `svg -> ${format} is not faithful: ${JSON.stringify(encoded.loss)}`);
+    const png = convert(encoded.bytes, format, "png");
+    must(startsWithBytes(png.bytes, PNG_SIGNATURE), `${format} -> png missing PNG signature`);
+    assertLossShape(png.loss, `${format} -> png`);
+    must(png.loss.faithful === true, `${format} -> png is not faithful: ${JSON.stringify(png.loss)}`);
+  }
+  return "4 lossless codecs round-tripped";
 });
 
 check("svg -> png rasterizes and reports a faithful loss", () => {
@@ -586,14 +663,14 @@ check("same-format conversion throws UnsupportedConversion", () => {
 
 check("unknown format name throws ArgumentError (invalid_format)", () => {
   const error = expectError(
-    () => supports("svg", "bmp"),
+    () => supports("svg", "heic"),
     {
       name: "ArgumentError",
       kind: "invalid_format",
       class: "ArgumentError",
-      input: "bmp",
+      input: "heic",
     },
-    "supports(svg, bmp)",
+    "supports(svg, heic)",
   );
   return error.message;
 });
@@ -676,7 +753,7 @@ check("conform on unparseable PDF bytes throws DecodeError", () => {
 });
 
 // ---------------------------------------------------------------------------
-// The full 9x9 conversion matrix: every supported pair must either convert
+// The full 14x14 conversion matrix: every supported pair must either convert
 // (bytes + loss report) or refuse loudly (Error::Projection with a loud
 // loss); every same-format pair and every pair targeting the source-only wmf
 // must answer UnsupportedConversion.

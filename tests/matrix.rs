@@ -1,7 +1,7 @@
 //! The conversion coverage gate (claricle/claricle#193).
 //!
 //! `tests/fixtures/conversion-matrix.tsv` is the deterministic conversion
-//! ledger: one row for every ordered [`Format`] pair (all 81, including the
+//! ledger: one row for every ordered [`Format`] pair (all 196, including the
 //! same-format `unsupported` rows and the source-only WMF target rows)
 //! recording the lane and projection the pair composes through, the canonical
 //! source fixture its evidence uses, and the measured outcome (`faithful`,
@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use claricle::{convert, supports, Error, Format, LossReport};
 use eikomatrix_qr::{encode, PngOptions};
 
-const FORMATS: [Format; 9] = [
+const FORMATS: [Format; 14] = [
     Format::Svg,
     Format::Emf,
     Format::Cgm,
@@ -28,6 +28,11 @@ const FORMATS: [Format; 9] = [
     Format::Wmf,
     Format::Png,
     Format::Dib,
+    Format::Jpeg,
+    Format::Webp,
+    Format::Tiff,
+    Format::Gif,
+    Format::Bmp,
     Format::Qr,
 ];
 
@@ -192,6 +197,43 @@ fn rect_dib_fixture() -> Vec<u8> {
     eikopixel_dib::encode_rgba_as_bgra_rgb32(width as i32, height as i32, &rgba)
 }
 
+/// The red-rectangle raster as an `eikopixel` 0.2 surface, the input the
+/// codec fixture encoders share.
+fn rect_surface() -> eikopixel::Surface {
+    let (width, height, rgba) = raster_rect_rgba();
+    eikopixel::Surface::from_rgba8(width, height, rgba).expect("rectangle surface")
+}
+
+fn rect_jpeg_fixture() -> Vec<u8> {
+    eikopixel_jpeg::encode(&rect_surface(), &eikopixel_jpeg::EncodeOptions::default())
+        .expect("rectangle JPEG encodes")
+        .0
+}
+
+fn rect_webp_fixture() -> Vec<u8> {
+    eikopixel_webp::encode(&rect_surface(), &eikopixel_webp::EncodeOptions::default())
+        .expect("rectangle WebP encodes")
+        .0
+}
+
+fn rect_tiff_fixture() -> Vec<u8> {
+    eikopixel_tiff::encode(&rect_surface(), &eikopixel_tiff::EncodeOptions::default())
+        .expect("rectangle TIFF encodes")
+        .0
+}
+
+fn rect_gif_fixture() -> Vec<u8> {
+    eikopixel_gif::encode(&rect_surface(), &eikopixel_gif::EncodeOptions::default())
+        .expect("rectangle GIF encodes")
+        .0
+}
+
+fn rect_bmp_fixture() -> Vec<u8> {
+    eikopixel_bmp::encode(&rect_surface(), &eikopixel_bmp::EncodeOptions::default())
+        .expect("rectangle BMP encodes")
+        .0
+}
+
 /// The canonical QR symbol bytes for "HELLO WORLD".
 fn qr_fixture() -> Vec<u8> {
     let matrix = encode("HELLO WORLD").expect("QR fixture encodes");
@@ -211,6 +253,11 @@ fn canonical_fixture_name(format: Format) -> &'static str {
         Format::Wmf => "rect-wmf",
         Format::Png => "rect-png",
         Format::Dib => "rect-dib",
+        Format::Jpeg => "rect-jpeg",
+        Format::Webp => "rect-webp",
+        Format::Tiff => "rect-tiff",
+        Format::Gif => "rect-gif",
+        Format::Bmp => "rect-bmp",
         Format::Qr => "hello-world-qr",
     }
 }
@@ -225,6 +272,11 @@ fn canonical_fixture(format: Format) -> Vec<u8> {
         Format::Wmf => wmf_rect_fixture(),
         Format::Png => rect_png_fixture(),
         Format::Dib => rect_dib_fixture(),
+        Format::Jpeg => rect_jpeg_fixture(),
+        Format::Webp => rect_webp_fixture(),
+        Format::Tiff => rect_tiff_fixture(),
+        Format::Gif => rect_gif_fixture(),
+        Format::Bmp => rect_bmp_fixture(),
         Format::Qr => qr_fixture(),
     }
 }
@@ -458,8 +510,9 @@ fn measure_result(
 fn generate_ledger() -> String {
     let mut out = String::new();
     out.push_str("# claricle conversion-matrix ledger (schema v1)\n");
-    out.push_str("# One tab-separated row per ordered format pair (81 rows).\n");
-    out.push_str("#   from, to       format names (svg, emf, cgm, pdf, ps, wmf, png, dib, qr)\n");
+    out.push_str("# One tab-separated row per ordered format pair (196 rows).\n");
+    out.push_str("#   from, to       format names (svg, emf, cgm, pdf, ps, wmf, png, dib,\n");
+    out.push_str("#                  jpeg, webp, tiff, gif, bmp, qr)\n");
     out.push_str("#   status         supported | unsupported\n");
     out.push_str("#   lane           vector | raster | matrix (- when unsupported)\n");
     out.push_str("#   projection     drawing->drawing | drawing->surface | surface->drawing |\n");
@@ -480,6 +533,13 @@ fn generate_ledger() -> String {
     out.push_str("#   rect-wmf        standard WMF drawing one red-filled 60x40 rectangle\n");
     out.push_str("#   rect-png        8x6 RGBA PNG with one red rectangle\n");
     out.push_str("#   rect-dib        8x6 DIB with one red rectangle\n");
+    out.push_str("#   rect-jpeg       8x6 JPEG encoded from the red-rectangle surface\n");
+    out.push_str("#   rect-webp       8x6 lossless WebP encoded from the red-rectangle surface\n");
+    out.push_str(
+        "#   rect-tiff       8x6 uncompressed TIFF encoded from the red-rectangle surface\n",
+    );
+    out.push_str("#   rect-gif        8x6 GIF encoded from the red-rectangle surface\n");
+    out.push_str("#   rect-bmp        8x6 BMP encoded from the red-rectangle surface\n");
     out.push_str("#   hello-world-qr  canonical QR bytes for \"HELLO WORLD\"\n");
     out.push_str(LEDGER_HEADER);
     out.push('\n');
