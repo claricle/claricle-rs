@@ -141,9 +141,10 @@ pub fn convert(bytes: &[u8], from: &str, to: &str) -> Result<ConvertOutput, Wasm
 /// undefined profile, `Decode` for unparseable bytes.
 ///
 /// The lenses composed are `pdf` (`pdfa4`, `pdfua2`, `wtpdf`; default
-/// `structural`), `cgm` (`webcgm21`) and `ps` (`postscript-level-1`,
+/// `structural`), `cgm` (`webcgm21`), `ps` (`postscript-level-1`,
 /// `postscript-level-2`, `postscript-level-3`; default from the source's
-/// `%%LanguageLevel`).
+/// `%%LanguageLevel`) and `svg` (`svg_2_secure_static`, alias
+/// `svg-secure-static`; default `svg_2_secure_static`).
 pub fn conform(
     bytes: &[u8],
     format: &str,
@@ -696,14 +697,41 @@ mod tests {
     }
 
     #[test]
+    fn conform_on_svg_returns_a_diagnostics_v1_report() {
+        let report = conform(SIMPLE_SVG.as_bytes(), "svg", None).expect("the SVG lens runs");
+        assert_eq!(report.schema_version, 1);
+        assert_eq!(report.producer.name, "eikogram-svg");
+        assert_eq!(report.profile.id, "svg_2_secure_static");
+        assert!(report.is_valid());
+        assert!(report.diagnostics().is_empty());
+
+        let alias = conform(SIMPLE_SVG.as_bytes(), "svg", Some("svg-secure-static"))
+            .expect("the SVG profile alias runs");
+        assert_eq!(alias, report);
+
+        let scripted = "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>";
+        let report = conform(scripted.as_bytes(), "svg", None).expect("the SVG lens runs");
+        assert!(!report.is_valid());
+        let diagnostic = report.diagnostics().first().expect("one finding");
+        assert_eq!(diagnostic.requirement_id, "svg2.secure_static.script");
+
+        let unknown = conform(SIMPLE_SVG.as_bytes(), "svg", Some("svg3-secure"))
+            .expect_err("svg3-secure is not an SVG profile");
+        assert_eq!(unknown.kind(), "unknown_profile");
+        assert_eq!(unknown.class_name(), "UnknownProfile");
+        assert_eq!(unknown.to_json()["format"], "svg");
+        assert_eq!(unknown.to_json()["profile"], "svg3-secure");
+    }
+
+    #[test]
     fn conform_errors_map_to_lens_kinds_and_classes() {
         // A format with no Rust conform lens.
-        let lens = conform(SIMPLE_SVG.as_bytes(), "svg", None).expect_err("svg has no Rust lens");
+        let lens = conform(b"anything", "emf", None).expect_err("emf has no Rust lens");
         assert_eq!(lens.kind(), "no_conform_lens");
         assert_eq!(lens.class_name(), "NoConformLens");
         let body = lens.to_json();
         assert_eq!(body["class"], "NoConformLens");
-        assert_eq!(body["format"], "svg");
+        assert_eq!(body["format"], "emf");
 
         // An undefined profile for a lens-backed format.
         let profile = conform(&plain_pdf(), "pdf", Some("not-a-profile"))

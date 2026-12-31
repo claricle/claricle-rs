@@ -30,7 +30,9 @@ the tool surface) and a binary (`claricle-mcp`, the stdio server).
   profiles `pdfa4`, `pdfua2`, `wtpdf`, default `structural`; `cgm`:
   `webcgm21`, default; `ps`: profiles `postscript-level-1`,
   `postscript-level-2`, `postscript-level-3`, default from the source's
-  `%%LanguageLevel`). A format without a lens answers a `no_conform_lens`
+  `%%LanguageLevel`; `svg`: the SVG 2 secure-static profile
+  `svg_2_secure_static` or its alias `svg-secure-static`, default
+  `svg_2_secure_static`). A format without a lens answers a `no_conform_lens`
   error — never a fake pass.
 * `claricle_repair` deterministically repairs SVG bytes (the only format
   with a repair) and returns the repaired bytes, the fixes applied in
@@ -86,7 +88,7 @@ Every error body also carries `message`.
 cargo build -p claricle-mcp --release
 
 # Unit tests (base64, tool surface, protocol dispatch) plus the integration
-# suite (real SVG -> EMF, WMF -> SVG, PDF and PostScript conform, and a
+# suite (real SVG -> EMF, WMF -> SVG, PDF, PostScript and SVG conform, and a
 # spawned-binary stdio session).
 cargo test -p claricle-mcp
 ```

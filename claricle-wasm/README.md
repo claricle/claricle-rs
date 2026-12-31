@@ -121,18 +121,24 @@ The `web` output is plain ES modules (`claricle_wasm.js` + `claricle_wasm_bg.was
   * `cgm`: profile `webcgm21` (default);
   * `ps`: profiles `postscript-level-1`, `postscript-level-2`,
     `postscript-level-3`; default resolves the source's `%%LanguageLevel`
-    header (Level 3 when absent or outside 1..3).
+    header (Level 3 when absent or outside 1..3);
+  * `svg`: the SVG 2 secure-static profile `svg_2_secure_static` (alias
+    `svg-secure-static`; default `svg_2_secure_static`).
   The report object carries `schema_version` (`1`), `producer`, `profile`
   (`{ id, citations }`), `valid` (boolean), `summary` (`{ errors, warnings,
   infos }`), `diagnostics` (each with `severity`, `kind` (the finding code,
     e.g. `PDFA4-001`), `requirement_id`, `message`, and optional `location`,
     `disposition`, `citations`, `remediation`, `context`), and optional
     `conversion`/`coverage`. Omitting `profile` runs the lens's default
-    profile. A format with no Rust lens (SVG, EMF, WMF, PNG, DIB, JPEG, WEBP, TIFF,
+    profile. A format with no Rust lens (EMF, WMF, PNG, DIB, JPEG, WEBP, TIFF,
     GIF, BMP, AVIF, JXL, HEIC, QR) throws `NoConformLens`; an undefined profile throws `UnknownProfile`; unparseable
     bytes throw `DecodeError`. For PostScript, grammar failures are findings in
     the returned report (`kind: "grammar"`, requirement
-    `postscript.grammar.syntax`) rather than a thrown error.
+    `postscript.grammar.syntax`) rather than a thrown error. For SVG,
+    malformed XML, invalid UTF-8, a NUL byte or a non-`svg` root element throws
+    `DecodeError`; the lens's findings carry requirement ids
+    `svg2.secure_static.script`, `svg2.secure_static.animation`,
+    `svg2.secure_static.interaction` and `svg2.secure_static.external_reference`.
 * `repair(bytes, format)` — deterministically repairs SVG bytes through the
   hub (`format` must be `svg`) and returns `{ bytes: Uint8Array, fixes:
   [{ code, message, details }], changed: boolean }`. Fix codes match the
@@ -227,7 +233,7 @@ model and projection (`eikogram-svg`, `eikogram-emf` EMF and WMF,
 `eikopixel-dib`, `eikopixel-jpeg`, `eikopixel-webp`, `eikopixel-tiff`,
 `eikopixel-gif`, `eikopixel-bmp`, `eikopixel-avif`, `eikopixel-jxl`,
 `eikopixel-heic`, `eikomatrix-qr`), the rasterization and
-tracing lanes, and the PDF/CGM/PostScript conformance lenses. There is no per-format tree
+tracing lanes, and the PDF/CGM/PostScript/SVG conformance lenses. There is no per-format tree
 shaking: `claricle_wasm_bg.wasm` is the full hub.
 
 Measured on the 0.1.0 release `wasm32-unknown-unknown` build (before the WMF
@@ -264,7 +270,7 @@ fetches it asynchronously in `init()`.
   wasm-bindgen -> optional wasm-opt -> copy `package.json`/`README.md`/`LICENSE`).
 * `js/smoke.mjs` — the Node smoke test of the built package: formats,
   supports, the raster and tracing lanes, PNG <-> DIB, SVG -> EMF, PDF/PS/EPS,
-  WMF and CGM sources, the QR lane, conformance, loss reports, the error
+  WMF and CGM sources, the QR lane, conformance (PDF/CGM/PostScript/SVG), loss reports, the error
   mapping and every pair of the 17x17 conversion matrix.
 
 The crate is `crate-type = ["cdylib", "rlib"]` so the same source builds for
@@ -273,7 +279,7 @@ The crate is `crate-type = ["cdylib", "rlib"]` so the same source builds for
 ## Build and test
 
 ```sh
-# Native unit tests (the hub surface, loss shape, errors, PDF/PostScript conform).
+# Native unit tests (the hub surface, loss shape, errors, PDF/PostScript/SVG conform).
 cargo test -p claricle-wasm --locked
 
 # Build the npm package (Node.js target) into claricle-wasm/pkg/ (gitignored).

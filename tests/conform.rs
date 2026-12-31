@@ -1,7 +1,7 @@
 //! The hub's conformance entry point: claricle::conform composes the
 //! folded Rust conformance lenses (eikogram_pdf::conform,
-//! eikogram_cgm::conform, eikogram_ps::conform) and returns diagnostics-v1
-//! lens_core reports.
+//! eikogram_cgm::conform, eikogram_ps::conform, eikogram_svg::conform) and
+//! returns diagnostics-v1 lens_core reports.
 
 use claricle::lens_core::{Location, Report};
 use claricle::{conform, Error, Format};
@@ -398,12 +398,149 @@ fn postscript_conform_accepts_eps_and_binary_eps_programs() {
     ));
 }
 
+// ---- SVG ---------------------------------------------------------------
+
+/// A clean static SVG: one red-filled rectangle in the SVG namespace.
+const CLEAN_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\" \
+viewBox=\"0 0 10 10\"><rect width=\"10\" height=\"10\" fill=\"#ff0000\"/></svg>";
+
+/// An SVG carrying a `script` element.
+const SCRIPT_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\">\
+<script>alert(1)</script></svg>";
+
+/// An SVG carrying the `onload` script event-handler attribute.
+const ONLOAD_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\" \
+onload=\"alert(1)\"><rect width=\"10\" height=\"10\"/></svg>";
+
+/// An SVG carrying the `onclick` interaction event-handler attribute.
+const ONCLICK_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\" \
+onclick=\"alert(1)\"><rect width=\"10\" height=\"10\"/></svg>";
+
+/// An SVG referencing a network image through `href`.
+const EXTERNAL_HREF_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" \
+height=\"10\"><image href=\"https://example.com/pixel.png\" width=\"10\" height=\"10\"/></svg>";
+
+#[test]
+fn svg_conform_returns_a_diagnostics_v1_report() {
+    let report = conform(CLEAN_SVG.as_bytes(), Format::Svg, None).expect("lens runs");
+    assert!(report.is_valid(), "{report:?}");
+    assert_eq!(report.producer.name, "eikogram-svg");
+    assert_eq!(report.profile.id, "svg_2_secure_static");
+    assert!(report.diagnostics().is_empty());
+    let parsed = Report::from_json(&report.to_json()).expect("report round-trips");
+    assert_eq!(parsed, report);
+}
+
+#[test]
+fn svg_profiles_accept_the_alias_and_default_to_the_primary_profile() {
+    let bytes = CLEAN_SVG.as_bytes();
+    let default = conform(bytes, Format::Svg, None).expect("default profile runs");
+    assert_eq!(
+        default,
+        conform(bytes, Format::Svg, Some("svg_2_secure_static")).expect("id resolves")
+    );
+    assert_eq!(
+        default,
+        conform(bytes, Format::Svg, Some("svg-secure-static")).expect("alias resolves")
+    );
+}
+
+#[test]
+fn svg_conform_flags_script_elements_and_event_handlers() {
+    let report = conform(SCRIPT_SVG.as_bytes(), Format::Svg, None).expect("lens runs");
+    assert!(!report.is_valid());
+    let diagnostic = report.diagnostics().first().expect("one finding");
+    assert_eq!(diagnostic.requirement_id, "svg2.secure_static.script");
+    assert_eq!(diagnostic.code, "validation");
+    assert!(
+        diagnostic
+            .message
+            .contains("element 'script' is not allowed"),
+        "{}",
+        diagnostic.message
+    );
+
+    let report = conform(ONLOAD_SVG.as_bytes(), Format::Svg, None).expect("lens runs");
+    assert!(!report.is_valid());
+    let diagnostic = report.diagnostics().first().expect("one finding");
+    assert_eq!(diagnostic.requirement_id, "svg2.secure_static.script");
+    assert_eq!(
+        diagnostic
+            .context
+            .get("attribute")
+            .and_then(|value| value.as_str()),
+        Some("onload")
+    );
+
+    let report = conform(ONCLICK_SVG.as_bytes(), Format::Svg, None).expect("lens runs");
+    assert!(!report.is_valid());
+    let diagnostic = report.diagnostics().first().expect("one finding");
+    assert_eq!(diagnostic.requirement_id, "svg2.secure_static.interaction");
+    assert_eq!(
+        diagnostic
+            .context
+            .get("attribute")
+            .and_then(|value| value.as_str()),
+        Some("onclick")
+    );
+}
+
+#[test]
+fn svg_conform_flags_external_references() {
+    let report = conform(EXTERNAL_HREF_SVG.as_bytes(), Format::Svg, None).expect("lens runs");
+    assert!(!report.is_valid());
+    let diagnostic = report.diagnostics().first().expect("one finding");
+    assert_eq!(
+        diagnostic.requirement_id,
+        "svg2.secure_static.external_reference"
+    );
+    assert_eq!(diagnostic.code, "reference_violation");
+    assert_eq!(
+        diagnostic
+            .context
+            .get("reference_type")
+            .and_then(|value| value.as_str()),
+        Some("ExternalUrlReference")
+    );
+    assert!(
+        diagnostic.message.contains("https://example.com/pixel.png"),
+        "{}",
+        diagnostic.message
+    );
+    let parsed = Report::from_json(&report.to_json()).expect("report round-trips");
+    assert_eq!(parsed, report);
+}
+
+#[test]
+fn svg_conform_rejects_unparseable_input() {
+    let malformed = "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect></svg>";
+    let error = conform(malformed.as_bytes(), Format::Svg, None)
+        .expect_err("malformed XML cannot be validated");
+    assert!(matches!(
+        error,
+        Error::Decode {
+            format: Format::Svg,
+            ..
+        }
+    ));
+    assert!(error.to_string().starts_with("cannot decode svg input:"));
+
+    let error =
+        conform(b"<html/>", Format::Svg, None).expect_err("a non-svg root cannot be validated");
+    assert!(matches!(
+        error,
+        Error::Decode {
+            format: Format::Svg,
+            ..
+        }
+    ));
+}
+
 // ---- composition errors ------------------------------------------------
 
 #[test]
 fn formats_without_a_rust_lens_answer_no_conform_lens() {
     for format in [
-        Format::Svg,
         Format::Emf,
         Format::Wmf,
         Format::Png,
@@ -429,6 +566,7 @@ fn formats_without_a_rust_lens_answer_no_conform_lens() {
     assert!(Format::Pdf.has_conform_lens());
     assert!(Format::Cgm.has_conform_lens());
     assert!(Format::Ps.has_conform_lens());
+    assert!(Format::Svg.has_conform_lens());
 }
 
 #[test]
@@ -484,6 +622,25 @@ fn unknown_profiles_name_the_known_profiles() {
     assert!(
         message
             .contains("known profiles: postscript-level-1, postscript-level-2, postscript-level-3"),
+        "{message}"
+    );
+
+    let error = conform(CLEAN_SVG.as_bytes(), Format::Svg, Some("svg3-secure"))
+        .expect_err("svg3-secure is not defined");
+    assert_eq!(
+        error,
+        Error::UnknownProfile {
+            format: Format::Svg,
+            profile: "svg3-secure".to_string()
+        }
+    );
+    let message = error.to_string();
+    assert!(
+        message.contains("unknown profile `svg3-secure` for svg"),
+        "{message}"
+    );
+    assert!(
+        message.contains("known profiles: svg_2_secure_static, svg-secure-static"),
         "{message}"
     );
 }

@@ -484,12 +484,45 @@ fn claricle_conform_on_a_small_pdf_returns_the_diagnostics_v1_report() {
     // A format with no Rust conform lens.
     let result = tool_call_result(
         "claricle_conform",
-        json!({ "bytes_base64": base64::encode(SIMPLE_SVG.as_bytes()), "format": "svg" }),
+        json!({ "bytes_base64": base64::encode(b"anything"), "format": "emf" }),
     );
     let error = tool_error(&result);
     assert_eq!(error["kind"], "no_conform_lens");
     assert_eq!(error["class"], "NoConformLens");
-    assert_eq!(error["format"], "svg");
+    assert_eq!(error["format"], "emf");
+
+    // The SVG lens: the default secure-static profile validates a clean
+    // document and flags a script element; the alias names the same profile.
+    let clean_svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\">\
+<rect width=\"10\" height=\"10\"/></svg>";
+    let result = tool_call_result(
+        "claricle_conform",
+        json!({ "bytes_base64": base64::encode(clean_svg.as_bytes()), "format": "svg" }),
+    );
+    assert_eq!(result["isError"], false);
+    let report = &result["structuredContent"];
+    assert_eq!(report["producer"]["name"], "eikogram-svg");
+    assert_eq!(report["profile"]["id"], "svg_2_secure_static");
+    assert_eq!(report["valid"], true);
+    assert_eq!(report["diagnostics"], json!([]));
+
+    let scripted = "<svg xmlns=\"http://www.w3.org/2000/svg\"><script>alert(1)</script></svg>";
+    let result = tool_call_result(
+        "claricle_conform",
+        json!({
+            "bytes_base64": base64::encode(scripted.as_bytes()),
+            "format": "svg",
+            "profile": "svg-secure-static"
+        }),
+    );
+    assert_eq!(result["isError"], false);
+    let report = &result["structuredContent"];
+    assert_eq!(report["profile"]["id"], "svg_2_secure_static");
+    assert_eq!(report["valid"], false);
+    assert_eq!(
+        report["diagnostics"][0]["requirement_id"],
+        "svg2.secure_static.script"
+    );
 
     // An undefined profile for a lens-backed format.
     let result = tool_call_result(

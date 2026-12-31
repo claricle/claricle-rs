@@ -17,8 +17,8 @@ loud).
 
 `claricle::conform` composes the Rust conformance lenses folded into the
 format crates (`eikogram_pdf::conform`, `eikogram_cgm::conform`,
-`eikogram_ps::conform`) and returns the diagnostics-v1 `lens_core::Report`
-(claricle/claricle#172):
+`eikogram_ps::conform`, `eikogram_svg::conform`) and returns the
+diagnostics-v1 `lens_core::Report` (claricle/claricle#172):
 
 ```rust
 let report = claricle::conform(input, Format::Pdf, Some("pdfa4"))?;
@@ -33,16 +33,26 @@ for diagnostic in report.diagnostics() {
 | `pdf` | `eikogram-pdf` (`conform` module) | `pdfa4`, `pdfua2`, `wtpdf` (`structural`) |
 | `cgm` | `eikogram-cgm` (`conform` module) | `webcgm21` (`webcgm21`) |
 | `ps` | `eikogram-ps` (`conform` module) | `postscript-level-1`, `postscript-level-2`, `postscript-level-3` (the source's `%%LanguageLevel`, Level 3 when absent or outside 1..3) |
+| `svg` | `eikogram-svg` (`conform` module) | `svg_2_secure_static`, alias `svg-secure-static` (`svg_2_secure_static`) |
 
 `profile: None` runs the lens's default profile. A format with no Rust
-conformance lens (SVG, EMF, WMF, PNG, DIB, JPEG, WEBP, TIFF, GIF, BMP, AVIF,
+conformance lens (EMF, WMF, PNG, DIB, JPEG, WEBP, TIFF, GIF, BMP, AVIF,
 JXL, HEIC, QR) answers
 `Error::NoConformLens` — never a fake pass; an undefined profile answers
 `Error::UnknownProfile`, and unparseable bytes `Error::Decode`. For
 PostScript, grammar failures are findings in the returned report
 (`postscript.grammar.syntax`) rather than a decode error, and a DOS/Windows
 binary-preview EPS container validates the program section its header
-declares. The report
+declares. For SVG, the lens is the SVG 2 secure-static profile: the
+processing-features requirement flags `script` elements and script event
+handlers (`svg2.secure_static.script`), animation elements/attributes and
+CSS animation/transition (`svg2.secure_static.animation`), and `cursor` /
+interaction event handlers (`svg2.secure_static.interaction`); the
+external-reference requirement flags references to another document, a local
+file, the network or a URN (`svg2.secure_static.external_reference`), while
+same-document fragments and self-contained `image/png`, `image/jpeg` and
+`image/svg+xml` data URLs pass. Malformed XML, invalid UTF-8, a NUL byte or
+a non-`svg` root element answers `Error::Decode`. The report
 is the diagnostics-v1 model of `eikogram::diagnostics` (formerly the
 standalone lens-core crate), re-exported here as `claricle::lens_core`; it
 is the same wire model the Ruby lens gems return (`claricle/lens_core`).
@@ -411,7 +421,8 @@ throw `ArgumentError`, same-format pairs `UnsupportedConversion`, bad input
 `DecodeError`. `conform(bytes, format, profile?)` runs the Rust lens (`pdf`:
 `pdfa4`, `pdfua2`, `wtpdf`, default `structural`; `cgm`: `webcgm21`; `ps`:
 `postscript-level-1`, `postscript-level-2`, `postscript-level-3`, default
-from the source's `%%LanguageLevel`) and
+from the source's `%%LanguageLevel`; `svg`: `svg_2_secure_static`, alias
+`svg-secure-static`, default `svg_2_secure_static`) and
 returns the diagnostics-v1 report object; formats without a lens throw
 `NoConformLens`, an unknown profile `UnknownProfile`. `repair(bytes, format)`
 returns `{ bytes: Uint8Array, fixes: [{ code, message, details }], changed }`
@@ -426,7 +437,7 @@ a no-op returns the input bytes verbatim, a non-SVG format throws `NoRepair`
 ### Size and build
 
 The single `claricle_wasm_bg.wasm` contains the whole hub (all format
-models, the raster/tracing lanes and the PDF/CGM/PostScript conformance
+models, the raster/tracing lanes and the PDF/CGM/PostScript/SVG conformance
 lenses) with no
 per-format tree shaking (`claricle_wasm_bg.wasm` was 2.41 MiB after
 wasm-bindgen and 2.05 MiB after optional `wasm-opt -Oz` in the 0.1.0 build;

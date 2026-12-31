@@ -6,8 +6,8 @@
 // the format catalog and the full supports matrix, the raster lane
 // (SVG <-> PNG, PNG <-> DIB, and the JPEG/WebP/TIFF/GIF/BMP/AVIF/JPEG XL/HEIC
 // codecs), the vector lane (EMF, PDF, PS/EPS, WMF, CGM), the
-// raster -> vector tracing lane, the QR lane, the conformance lens, the
-// loss-report shape and the structured error mapping. Every supported pair in
+// raster -> vector tracing lane, the QR lane, the conformance lenses
+// (PDF/CGM/PostScript/SVG), the loss-report shape and the structured error mapping. Every supported pair in
 // the 17x17 matrix is converted (either bytes + loss or a loud projection
 // refusal).
 //
@@ -686,6 +686,44 @@ check("conform(ps, 'ps') returns the PostScript language-level report", () => {
   return `profile=${report.profile.id}, valid=${report.valid}`;
 });
 
+check("conform(svg, 'svg') returns the svg_2_secure_static report", () => {
+  const report = conform(fixture.svg, "svg");
+  must(report.schema_version === 1, `schema_version is ${report.schema_version}`);
+  must(report.producer && report.producer.name === "eikogram-svg", `producer ${JSON.stringify(report.producer)}`);
+  must(
+    report.profile && report.profile.id === "svg_2_secure_static",
+    `profile ${JSON.stringify(report.profile)}`,
+  );
+  must(
+    report.valid === true,
+    `expected a valid SVG report, got ${JSON.stringify(report.diagnostics)}`,
+  );
+  const alias = conform(fixture.svg, "svg", "svg-secure-static");
+  must(
+    alias.profile && alias.profile.id === "svg_2_secure_static",
+    `alias profile ${JSON.stringify(alias.profile)}`,
+  );
+  return `profile=${report.profile.id}, valid=${report.valid}`;
+});
+
+check("conform(svg, 'svg') flags a script element", () => {
+  const scripted = utf8(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">' +
+      "<script>alert(1)</script></svg>",
+  );
+  const report = conform(scripted, "svg");
+  must(report.valid === false, "expected the script element to be flagged");
+  must(
+    report.diagnostics.some(
+      (diagnostic) =>
+        diagnostic.requirement_id === "svg2.secure_static.script" &&
+        diagnostic.kind === "validation",
+    ),
+    `expected a svg2.secure_static.script diagnostic, got ${JSON.stringify(report.diagnostics)}`,
+  );
+  return `profile=${report.profile.id}, diagnostics=${report.diagnostics.length}`;
+});
+
 // ---------------------------------------------------------------------------
 // Error mapping checks.
 // ---------------------------------------------------------------------------
@@ -756,16 +794,16 @@ check("text rasterization throws ProjectionError carrying the loss report", () =
 
 check("conform on a format without a Rust lens throws NoConformLens", () => {
   expectError(
-    () => conform(fixture.svg, "svg"),
+    () => conform(fixture.emf, "emf"),
     {
       name: "NoConformLens",
       kind: "no_conform_lens",
       class: "NoConformLens",
-      format: "svg",
+      format: "emf",
     },
-    "conform(svg)",
+    "conform(emf)",
   );
-  return "svg has no Rust lens";
+  return "emf has no Rust lens";
 });
 
 check("conform with an unknown profile throws UnknownProfile", () => {
