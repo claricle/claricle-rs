@@ -197,7 +197,8 @@ fn claricle_formats_lists_formats_and_the_supports_matrix() {
     assert_eq!(matrix["png"]["dib"], true);
     assert_eq!(matrix["qr"]["svg"], true);
     assert_eq!(matrix["svg"]["svg"], false);
-    assert_eq!(matrix["png"]["svg"], false);
+    assert_eq!(matrix["png"]["svg"], true);
+    assert_eq!(matrix["dib"]["pdf"], true);
 }
 
 #[test]
@@ -207,7 +208,7 @@ fn claricle_supports_reports_pairs_and_rejects_unknown_formats() {
     assert_eq!(result["structuredContent"]["supported"], true);
 
     let result = tool_call_result("claricle_supports", json!({"from": "png", "to": "svg"}));
-    assert_eq!(result["structuredContent"]["supported"], false);
+    assert_eq!(result["structuredContent"]["supported"], true);
 
     let result = tool_call_result("claricle_supports", json!({"from": "svg", "to": "svg"}));
     assert_eq!(result["structuredContent"]["supported"], false);

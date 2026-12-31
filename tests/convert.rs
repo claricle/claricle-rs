@@ -1,7 +1,8 @@
 //! The hub's conversion entry point: the vector matrix through the Eikogram
 //! Drawing Model (SVG, EMF, CGM, PDF, PS), the PNG <-> DIB raster lane through
-//! the `eikopixel` pixel surface, the QR lane through the `eikomatrix`
-//! matrix-symbol super-model, and the clear unsupported-pair errors.
+//! the `eikopixel` pixel surface, the raster -> vector tracing lane through
+//! `eikogram::tracing`, the QR lane through the `eikomatrix` matrix-symbol
+//! super-model, and the clear unsupported-pair errors.
 
 use claricle::{convert, Error, Format, LossReport};
 use eikomatrix_qr::{encode, from_surface, PngOptions, QrMatrix};
@@ -653,6 +654,182 @@ fn every_vector_source_rasterizes_to_png() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// The tracing lane (PNG/DIB -> vector) through eikogram::tracing.
+// ---------------------------------------------------------------------------
+
+/// An 8x6 RGBA raster: a red rectangle at x 1..5, y 1..4 on a transparent
+/// background (one foreground colour, opaque pixels only).
+fn raster_rect_rgba() -> (u32, u32, Vec<u8>) {
+    let (width, height) = (8u32, 6u32);
+    let mut rgba = vec![0u8; (width * height * 4) as usize];
+    for y in 1..4 {
+        for x in 1..5 {
+            let index = ((y * width + x) * 4) as usize;
+            rgba[index..index + 4].copy_from_slice(&[255, 0, 0, 255]);
+        }
+    }
+    (width, height, rgba)
+}
+
+/// The rectangle raster encoded as PNG through eikopixel-png.
+fn rect_png() -> Vec<u8> {
+    let (width, height, rgba) = raster_rect_rgba();
+    eikopixel_png::encode_rgba8(width, height, &rgba).expect("rectangle PNG encodes")
+}
+
+/// The rectangle raster encoded as DIB through eikopixel-dib.
+fn rect_dib() -> Vec<u8> {
+    let (width, height, rgba) = raster_rect_rgba();
+    eikopixel_dib::encode_rgba_as_bgra_rgb32(width as i32, height as i32, &rgba)
+}
+
+#[test]
+fn png_traces_to_every_vector_target() {
+    let png = rect_png();
+    for target in [
+        Format::Svg,
+        Format::Emf,
+        Format::Cgm,
+        Format::Pdf,
+        Format::Ps,
+    ] {
+        let (output, report) = convert(&png, Format::Png, target)
+            .unwrap_or_else(|error| panic!("PNG -> {target}: {error}"));
+        assert!(!output.is_empty(), "PNG -> {target} produced no bytes");
+        assert!(report.is_faithful(), "PNG -> {target} report: {report}");
+        match target {
+            Format::Svg => {
+                let svg = std::str::from_utf8(&output).expect("SVG output is UTF-8");
+                assert!(svg.starts_with("<?xml"), "{svg}");
+                assert!(svg.contains("<svg"), "{svg}");
+                assert_eq!(svg.matches("fill=\"#FF0000\"").count(), 1, "{svg}");
+            }
+            Format::Emf => {
+                assert_eq!(&output[..4], &[1, 0, 0, 0]);
+                assert_eq!(&output[40..44], b" EMF");
+            }
+            Format::Cgm => {
+                assert!(eikogram_cgm::Document::parse(&output).is_ok());
+            }
+            Format::Pdf => {
+                assert!(output.starts_with(b"%PDF-"));
+                assert!(output.ends_with(b"%%EOF\n"));
+                assert_eq!(eikogram_pdf::parse(&output).unwrap().pages().len(), 1);
+            }
+            Format::Ps => {
+                assert!(output.starts_with(b"%!PS-Adobe-3.0"));
+                assert!(output.ends_with(b"showpage\n") || output.ends_with(b"showpage"));
+            }
+            _ => unreachable!(),
+        }
+    }
+}
+
+#[test]
+fn dib_traces_to_vector_targets() {
+    let dib = rect_dib();
+    assert_eq!(&dib[..4], &[40, 0, 0, 0]);
+    let svg =
+        String::from_utf8(convert_ok(&dib, Format::Dib, Format::Svg)).expect("SVG output is UTF-8");
+    assert!(svg.starts_with("<?xml"), "{svg}");
+    assert!(svg.contains("<svg"), "{svg}");
+    assert!(svg.contains("#FF0000"), "{svg}");
+
+    let emf = convert_ok(&dib, Format::Dib, Format::Emf);
+    assert_eq!(&emf[..4], &[1, 0, 0, 0]);
+    assert_eq!(&emf[40..44], b" EMF");
+
+    let pdf = convert_ok(&dib, Format::Dib, Format::Pdf);
+    assert!(pdf.starts_with(b"%PDF-"));
+    assert!(pdf.ends_with(b"%%EOF\n"));
+}
+
+#[test]
+fn tracing_preserves_the_geometry_through_svg() {
+    // The traced drawing covers the 8x6 canvas and the rectangle path spans
+    // pixel unit squares [1, 5] x [1, 4].
+    let png = rect_png();
+    let (svg, report) = convert(&png, Format::Png, Format::Svg).expect("PNG -> SVG succeeds");
+    assert!(report.is_faithful(), "PNG -> SVG report: {report}");
+    let svg = String::from_utf8(svg).expect("SVG output is UTF-8");
+    assert!(svg.contains("width=\"8.0000\""), "{svg}");
+    assert!(svg.contains("height=\"6.0000\""), "{svg}");
+    assert!(svg.contains("viewBox=\"0 0 8.0000 6.0000\""), "{svg}");
+    assert!(svg.contains("M 1.0000,1.0000"), "{svg}");
+    assert!(svg.contains("L 5.0000,4.0000"), "{svg}");
+}
+
+#[test]
+fn tracing_composes_partial_alpha_and_colour_band_losses() {
+    // A semitransparent pixel makes the tracer loud: the partial alpha is
+    // recorded in the hub's loss report alongside the converted bytes.
+    let (width, height) = (4u32, 4u32);
+    let mut rgba = [255u8, 0, 0, 255].repeat((width * height) as usize);
+    rgba[4 * 5 + 3] = 128;
+    let png = eikopixel_png::encode_rgba8(width, height, &rgba).expect("partial-alpha PNG encodes");
+    let (output, report) =
+        convert(&png, Format::Png, Format::Svg).expect("partial-alpha PNG -> SVG succeeds");
+    assert!(!output.is_empty());
+    assert!(!report.is_faithful());
+    assert!(
+        report
+            .entries()
+            .iter()
+            .any(|entry| entry.code == "partial-alpha"),
+        "expected a partial-alpha loss, got {report}"
+    );
+
+    // More distinct colours than the colour-band threshold: the flat-region
+    // trace records `color-bands` (and still converts).
+    let (width, height) = (20u32, 20u32);
+    let mut rgba = Vec::with_capacity((width * height * 4) as usize);
+    for index in 0..(width * height) {
+        rgba.extend_from_slice(&[(index / 256) as u8, (index % 256) as u8, 0, 255]);
+    }
+    let png = eikopixel_png::encode_rgba8(width, height, &rgba).expect("gradient PNG encodes");
+    let (output, report) =
+        convert(&png, Format::Png, Format::Svg).expect("gradient PNG -> SVG succeeds");
+    assert!(!output.is_empty());
+    assert!(
+        report
+            .entries()
+            .iter()
+            .any(|entry| entry.code == "color-bands"),
+        "expected a color-bands loss, got {report}"
+    );
+}
+
+#[test]
+fn untraceable_and_undecodable_surfaces_answer_projection_errors() {
+    // A DIB header declaring a zero-width frame decodes to a 0x1 surface;
+    // the tracer refuses a zero-extent surface (`empty-surface`), which the
+    // hub reports as Error::Projection carrying the tracing error.
+    let mut zero_width = rect_dib();
+    zero_width[4..8].copy_from_slice(&0i32.to_le_bytes());
+    let error = convert(&zero_width, Format::Dib, Format::Svg)
+        .expect_err("a zero-width surface cannot be traced");
+    loud_loss(error, "empty-surface");
+
+    // A DIB declaring an embedded PNG payload the pixel surface cannot
+    // decode is refused loudly by the raster lane's ToSurface projection.
+    let mut embedded_png = rect_dib();
+    embedded_png[16..20].copy_from_slice(&5u32.to_le_bytes()); // BI_PNG
+    let error = convert(&embedded_png, Format::Dib, Format::Pdf)
+        .expect_err("an embedded PNG payload cannot be traced");
+    loud_loss(error, "surface-projection");
+}
+
+#[test]
+fn raster_decode_failures_do_not_panic_on_tracing_pairs() {
+    for from in [Format::Png, Format::Dib] {
+        let error = convert(b"", from, Format::Svg).expect_err("empty input does not decode");
+        assert!(matches!(error, Error::Decode { format, .. } if format == from));
+        let error = convert(b"\x00\x01\x02", from, Format::Pdf).expect_err("garbage input");
+        assert!(matches!(error, Error::Decode { format, .. } if format == from));
+    }
+}
+
 const TEXT_SVG: &str = concat!(
     "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\">",
     "<rect x=\"0\" y=\"0\" width=\"5\" height=\"5\" fill=\"#000000\"/>",
@@ -674,15 +851,8 @@ fn rasterizing_a_drawing_with_text_is_loud() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn raster_and_unimplemented_pairs_answer_a_clear_error() {
+fn same_format_pairs_answer_a_clear_error() {
     for (from, to) in [
-        // Raster -> vector tracing has no projection yet.
-        (Format::Png, Format::Svg),
-        (Format::Dib, Format::Emf),
-        (Format::Png, Format::Cgm),
-        (Format::Dib, Format::Pdf),
-        (Format::Png, Format::Ps),
-        (Format::Dib, Format::Ps),
         // Same-format pairs are not conversions.
         (Format::Svg, Format::Svg),
         (Format::Ps, Format::Ps),
@@ -694,14 +864,25 @@ fn raster_and_unimplemented_pairs_answer_a_clear_error() {
         let message = error.to_string();
         assert!(message.contains(from.name()), "{message}");
         assert!(message.contains(to.name()), "{message}");
+        assert!(message.contains("same format"), "{message}");
     }
-    let raster_message = convert(b"", Format::Png, Format::Svg)
-        .expect_err("vector tracing is unsupported")
-        .to_string();
-    assert!(
-        raster_message.contains("raster -> vector tracing"),
-        "the raster/vector error explains the gap: {raster_message}"
-    );
+    // Raster -> vector tracing is wired: garbage bytes are a decode failure,
+    // not an unsupported pair.
+    for from in [Format::Png, Format::Dib] {
+        for to in [
+            Format::Svg,
+            Format::Emf,
+            Format::Cgm,
+            Format::Pdf,
+            Format::Ps,
+        ] {
+            let error = convert(b"not a raster", from, to).expect_err("garbage raster input");
+            assert!(
+                matches!(error, Error::Decode { format, .. } if format == from),
+                "{from} -> {to}: {error:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -779,6 +960,22 @@ fn invalid_source_bytes_answer_a_decode_error() {
         }
     ));
     let error = convert(b"not a dib", Format::Dib, Format::Png).expect_err("not DIB");
+    assert!(matches!(
+        error,
+        Error::Decode {
+            format: Format::Dib,
+            ..
+        }
+    ));
+    let error = convert(b"not a png", Format::Png, Format::Emf).expect_err("not a PNG");
+    assert!(matches!(
+        error,
+        Error::Decode {
+            format: Format::Png,
+            ..
+        }
+    ));
+    let error = convert(b"not a dib", Format::Dib, Format::Svg).expect_err("not a DIB");
     assert!(matches!(
         error,
         Error::Decode {
