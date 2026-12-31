@@ -15,7 +15,7 @@
 //! | `claricle_conform` | `{ bytes_base64, format, profile? }` | diagnostics-v1 report JSON |
 //!
 //! Format names (`svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`, `dib`,
-//! `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `qr`)
+//! `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`, `heic`, `qr`)
 //! are matched case-insensitively; `wmf` is source-only. File bytes travel as
 //! standard base64 ([`base64`]).
 //!

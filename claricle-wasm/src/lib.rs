@@ -9,7 +9,7 @@
 //! import init, { convert, supports, formats, conform } from "./pkg/claricle_wasm.js";
 //! await init();
 //!
-//! formats();                 // ["svg","emf","cgm","pdf","ps","wmf","png","dib","jpeg","webp","tiff","gif","bmp","qr"]
+//! formats();                 // ["svg","emf","cgm","pdf","ps","wmf","png","dib","jpeg","webp","tiff","gif","bmp","avif","jxl","heic","qr"]
 //! supports("svg", "png");    // true
 //! const { bytes, loss } = convert(inputBytes, "svg", "png");
 //! // bytes: Uint8Array; loss: { faithful, entries: [{ code, detail }] }

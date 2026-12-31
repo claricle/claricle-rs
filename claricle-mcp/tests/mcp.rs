@@ -235,7 +235,7 @@ fn claricle_formats_lists_formats_and_the_supports_matrix() {
         names,
         [
             "svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif",
-            "bmp", "qr"
+            "bmp", "avif", "jxl", "heic", "qr"
         ]
     );
     let matrix = &body["conversion_matrix"];
@@ -259,12 +259,29 @@ fn claricle_formats_lists_formats_and_the_supports_matrix() {
     assert_eq!(matrix["jpeg"]["jpeg"], false);
     assert_eq!(matrix["jpeg"]["wmf"], false);
     assert_eq!(matrix["bmp"]["wmf"], false);
+    assert_eq!(matrix["png"]["avif"], true);
+    assert_eq!(matrix["avif"]["png"], true);
+    assert_eq!(matrix["svg"]["jxl"], true);
+    assert_eq!(matrix["jxl"]["heic"], true);
+    assert_eq!(matrix["heic"]["qr"], true);
+    assert_eq!(matrix["qr"]["avif"], true);
+    assert_eq!(matrix["avif"]["avif"], false);
+    assert_eq!(matrix["jxl"]["wmf"], false);
+    assert_eq!(matrix["heic"]["wmf"], false);
     let jpeg = formats
         .iter()
         .find(|format| format["name"] == "jpeg")
         .expect("jpeg is listed");
     assert_eq!(jpeg["kind"], "raster");
     assert_eq!(jpeg["conform_lens"], false);
+    for name in ["avif", "jxl", "heic"] {
+        let format = formats
+            .iter()
+            .find(|format| format["name"] == name)
+            .unwrap_or_else(|| panic!("{name} is listed"));
+        assert_eq!(format["kind"], "raster", "{name} kind");
+        assert_eq!(format["conform_lens"], false, "{name} conform_lens");
+    }
 }
 
 #[test]
@@ -282,11 +299,17 @@ fn claricle_supports_reports_pairs_and_rejects_unknown_formats() {
     let result = tool_call_result("claricle_supports", json!({"from": " SVG ", "to": "PNG"}));
     assert_eq!(result["structuredContent"]["supported"], true);
 
-    let result = tool_call_result("claricle_supports", json!({"from": "svg", "to": "heic"}));
+    let result = tool_call_result("claricle_supports", json!({"from": "svg", "to": "webpx"}));
     let error = tool_error(&result);
     assert_eq!(error["kind"], "invalid_format");
     assert_eq!(error["class"], "ArgumentError");
-    assert_eq!(error["input"], "heic");
+    assert_eq!(error["input"], "webpx");
+
+    let result = tool_call_result("claricle_supports", json!({"from": "svg", "to": "heic"}));
+    assert_eq!(result["structuredContent"]["supported"], true);
+
+    let result = tool_call_result("claricle_supports", json!({"from": "avif", "to": "avif"}));
+    assert_eq!(result["structuredContent"]["supported"], false);
 
     let result = tool_call_result("claricle_supports", json!({"from": "png", "to": "jpeg"}));
     assert_eq!(result["structuredContent"]["supported"], true);
