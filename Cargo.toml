@@ -11,16 +11,20 @@ readme = "README.md"
 # The eikogram super-model: the diagnostics-v1 conformance report model
 # (`eikogram::diagnostics`, formerly the standalone lens-core crate;
 # claricle/claricle#172), the rasterization lane, and the raster -> vector
-# tracing lane (`eikogram::tracing`, claricle/claricle#148).
+# tracing lane (`eikogram::tracing`, claricle/claricle#148). The
+# `gradients` feature is unified by eikogram-emf 0.1.1 (its EMF/WMF
+# projections carry the gradient/opacity paint vocabulary), so every format
+# crate enables its own `gradients` feature to match.
 eikogram = { version = "0.1.4", features = ["raster", "diagnostics", "tracing"] }
-eikogram-svg = { version = "0.2.2" }
+eikogram-svg = { version = "0.2.2", features = ["gradients"] }
 # Vector format models with an eikogram drawing projection (crates.io),
 # carrying their folded conformance lenses (`eikogram_pdf::conform`,
-# `eikogram_cgm::conform`) composed by claricle::conform.
-eikogram-emf = "0.1.0"
-eikogram-cgm = "0.1.2"
-eikogram-pdf = "0.1.2"
-eikogram-ps = "0.1.4"
+# `eikogram_cgm::conform`, `eikogram_ps::conform`) composed by
+# claricle::conform.
+eikogram-emf = "0.1.1"
+eikogram-cgm = { version = "0.1.2", features = ["gradients"] }
+eikogram-pdf = { version = "0.1.2", features = ["gradients"] }
+eikogram-ps = { version = "0.1.6", features = ["gradients"] }
 # Raster lane: the eikopixel pixel-surface super-model and the published PNG
 # and DIB format models that implement its ToSurface / FromSurface traits.
 eikopixel = "0.1.0"

@@ -1,6 +1,7 @@
 //! The hub's conformance entry point: claricle::conform composes the
 //! folded Rust conformance lenses (eikogram_pdf::conform,
-//! eikogram_cgm::conform) and returns diagnostics-v1 lens_core reports.
+//! eikogram_cgm::conform, eikogram_ps::conform) and returns diagnostics-v1
+//! lens_core reports.
 
 use claricle::lens_core::{Location, Report};
 use claricle::{conform, Error, Format};
@@ -270,6 +271,133 @@ fn cgm_profile_accepts_the_name_and_the_report_id() {
     );
 }
 
+// ---- PostScript --------------------------------------------------------
+
+/// A faithful 100x100 PostScript page: a red-filled rectangle path. No
+/// `%%LanguageLevel` header, so the lens defaults to Level 3.
+const SIMPLE_PS: &[u8] = b"%!PS-Adobe-3.0\n\
+%%BoundingBox: 0 0 100 100\n\
+0.8 0 0 setrgbcolor\n\
+newpath 10 20 moveto 40 20 lineto 40 50 lineto 10 50 lineto closepath fill\n\
+showpage\n";
+
+/// A PostScript program using the Level 3 `shfill` operator.
+const LEVEL3_PS: &[u8] = b"%!PS-Adobe-3.0\n0 0 moveto shfill\n";
+
+/// A DOS/Windows binary-preview EPS container carrying `program` at the
+/// declared offset and length, with trailing bytes outside the program.
+fn binary_eps(program: &[u8]) -> Vec<u8> {
+    let mut eps = vec![0; 30];
+    eps[..4].copy_from_slice(b"\xC5\xD0\xD3\xC6");
+    eps[4..8].copy_from_slice(&30u32.to_le_bytes());
+    eps[8..12].copy_from_slice(&(program.len() as u32).to_le_bytes());
+    eps.extend_from_slice(program);
+    eps.extend_from_slice(b"\xff\xfe");
+    eps
+}
+
+#[test]
+fn postscript_conform_returns_a_diagnostics_v1_report() {
+    let report = conform(SIMPLE_PS, Format::Ps, None).expect("lens runs");
+    assert!(report.is_valid(), "{report:?}");
+    assert_eq!(report.producer.name, "eikogram-ps");
+    assert_eq!(report.profile.id, "postscript-level-3");
+    assert!(report.diagnostics().is_empty());
+    let parsed = Report::from_json(&report.to_json()).expect("report round-trips");
+    assert_eq!(parsed, report);
+
+    for (profile, id) in [
+        ("postscript-level-1", "postscript-level-1"),
+        ("postscript-level-2", "postscript-level-2"),
+        ("postscript-level-3", "postscript-level-3"),
+    ] {
+        let report = conform(SIMPLE_PS, Format::Ps, Some(profile)).expect("lens runs");
+        assert!(report.is_valid(), "{profile}: {report:?}");
+        assert_eq!(report.profile.id, id);
+    }
+}
+
+#[test]
+fn postscript_conform_flags_operators_above_the_target_level() {
+    let report = conform(LEVEL3_PS, Format::Ps, Some("postscript-level-1")).expect("lens runs");
+    assert!(!report.is_valid());
+    assert_eq!(report.profile.id, "postscript-level-1");
+    let diagnostic = report.diagnostics().first().expect("one finding");
+    assert_eq!(diagnostic.code, "level");
+    assert_eq!(
+        diagnostic.requirement_id,
+        "postscript.level.operator-available"
+    );
+    assert_eq!(
+        diagnostic.message,
+        "shfill is Level 3; this program targets Level 1"
+    );
+    assert!(diagnostic.citations[0].uri.starts_with("https://"));
+
+    // At Level 3 the same operator is allowed.
+    let level3 = conform(LEVEL3_PS, Format::Ps, Some("postscript-level-3")).expect("lens runs");
+    assert!(level3.is_valid(), "{level3:?}");
+}
+
+#[test]
+fn postscript_conform_defaults_from_the_language_level_header() {
+    let source = b"%!PS-Adobe-3.0\n%%LanguageLevel: 2\n0 0 moveto shfill\n";
+    let report = conform(source, Format::Ps, None).expect("lens runs");
+    assert!(!report.is_valid());
+    assert_eq!(report.profile.id, "postscript-level-2");
+    let diagnostic = report.diagnostics().first().expect("one finding");
+    assert_eq!(
+        diagnostic.requirement_id,
+        "postscript.level.operator-available"
+    );
+
+    // An explicit profile overrides the document header.
+    let level3 = conform(source, Format::Ps, Some("postscript-level-3")).expect("lens runs");
+    assert!(level3.is_valid(), "{level3:?}");
+    assert_eq!(level3.profile.id, "postscript-level-3");
+}
+
+#[test]
+fn postscript_grammar_failures_are_report_diagnostics() {
+    let report = conform(b")", Format::Ps, None).expect("the lens runs on malformed source");
+    assert!(!report.is_valid());
+    assert_eq!(report.profile.id, "postscript-level-3");
+    let diagnostic = report.diagnostics().first().expect("one grammar finding");
+    assert_eq!(diagnostic.code, "grammar");
+    assert_eq!(diagnostic.requirement_id, "postscript.grammar.syntax");
+
+    // A grammar failure keeps an explicit valid level and does not consult
+    // the source header.
+    let report = conform(b")", Format::Ps, Some("postscript-level-1")).expect("the lens runs");
+    assert_eq!(report.profile.id, "postscript-level-1");
+    assert_eq!(report.diagnostics().len(), 1);
+}
+
+#[test]
+fn postscript_conform_accepts_eps_and_binary_eps_programs() {
+    let eps = b"%!PS-Adobe-3.0 EPSF-3.0\n%%BoundingBox: 0 0 100 100\nnewpath 10 20 moveto 40 50 lineto stroke\nshowpage\n";
+    let report = conform(eps, Format::Ps, None).expect("lens runs on EPS");
+    assert!(report.is_valid(), "{report:?}");
+
+    let wrapped = binary_eps(SIMPLE_PS);
+    let report =
+        conform(&wrapped, Format::Ps, Some("postscript-level-1")).expect("lens runs on binary EPS");
+    assert!(report.is_valid(), "{report:?}");
+    assert_eq!(report.profile.id, "postscript-level-1");
+
+    // A binary EPS wrapper whose declared range runs outside the file is a
+    // decode failure, like a conversion of the same bytes.
+    let error =
+        conform(&wrapped[..8], Format::Ps, None).expect_err("truncated wrapper cannot decode");
+    assert!(matches!(
+        error,
+        Error::Decode {
+            format: Format::Ps,
+            ..
+        }
+    ));
+}
+
 // ---- composition errors ------------------------------------------------
 
 #[test]
@@ -277,7 +405,7 @@ fn formats_without_a_rust_lens_answer_no_conform_lens() {
     for format in [
         Format::Svg,
         Format::Emf,
-        Format::Ps,
+        Format::Wmf,
         Format::Png,
         Format::Dib,
         Format::Qr,
@@ -292,6 +420,7 @@ fn formats_without_a_rust_lens_answer_no_conform_lens() {
     }
     assert!(Format::Pdf.has_conform_lens());
     assert!(Format::Cgm.has_conform_lens());
+    assert!(Format::Ps.has_conform_lens());
 }
 
 #[test]
@@ -329,6 +458,26 @@ fn unknown_profiles_name_the_known_profiles() {
         "{message}"
     );
     assert!(message.contains("known profiles: webcgm21"), "{message}");
+
+    let error = conform(SIMPLE_PS, Format::Ps, Some("postscript-level-4"))
+        .expect_err("postscript-level-4 is not defined");
+    assert_eq!(
+        error,
+        Error::UnknownProfile {
+            format: Format::Ps,
+            profile: "postscript-level-4".to_string()
+        }
+    );
+    let message = error.to_string();
+    assert!(
+        message.contains("unknown profile `postscript-level-4` for ps"),
+        "{message}"
+    );
+    assert!(
+        message
+            .contains("known profiles: postscript-level-1, postscript-level-2, postscript-level-3"),
+        "{message}"
+    );
 }
 
 #[test]

@@ -20,6 +20,50 @@ const SIMPLE_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\"
 const SVG_WITH_TEXT: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\">\
 <text x=\"1\" y=\"10\">hi</text></svg>";
 
+/// A faithful PostScript page: a filled rectangle, no `%%LanguageLevel`
+/// header (the lens defaults to Level 3).
+const SIMPLE_PS: &[u8] = b"%!PS-Adobe-3.0\n%%BoundingBox: 0 0 100 100\n0 0 moveto 10 10 lineto 10 0 lineto closepath fill\nshowpage\n";
+
+/// PostScript using the Level 3 `shfill` operator.
+const LEVEL3_PS: &[u8] = b"%!PS-Adobe-3.0\n0 0 moveto shfill\n";
+
+/// One standard WMF record: a 32-bit word count (including the 6-byte
+/// header), the record function and the payload.
+fn wmf_record(function: u16, body: &[u8]) -> Vec<u8> {
+    let size_words = u16::try_from((6 + body.len()) / 2).expect("record size fits a word count");
+    let mut out = u32::from(size_words).to_le_bytes().to_vec();
+    out.extend_from_slice(&function.to_le_bytes());
+    out.extend_from_slice(body);
+    out
+}
+
+/// A standard WMF drawing one red-filled 60x40 rectangle without a stroke.
+fn wmf_rect_fixture() -> Vec<u8> {
+    let records = [
+        // CreateBrushIndirect: BS_SOLID red (COLORREF 0x000000FF), hatch 0.
+        wmf_record(0x02FC, &[0, 0, 0xFF, 0, 0, 0, 0, 0]),
+        wmf_record(0x012D, &[0, 0]),       // SelectObject: object 0
+        wmf_record(0x012D, &[0x08, 0x80]), // SelectObject: NULL_PEN
+        // Rectangle: bottom 40, right 60, top 0, left 0.
+        wmf_record(0x041B, &[40, 0, 60, 0, 0, 0, 0, 0]),
+        wmf_record(0x0000, &[]), // EOF
+    ];
+    let body_len: usize = records.iter().map(Vec::len).sum();
+    let total_bytes = 18 + body_len;
+    let mut wmf = Vec::with_capacity(total_bytes);
+    wmf.extend_from_slice(&1u16.to_le_bytes()); // memory metafile
+    wmf.extend_from_slice(&9u16.to_le_bytes()); // header size in words
+    wmf.extend_from_slice(&0x0300u16.to_le_bytes()); // version
+    wmf.extend_from_slice(&u32::try_from(total_bytes / 2).unwrap().to_le_bytes());
+    wmf.extend_from_slice(&1u16.to_le_bytes()); // object table entries
+    wmf.extend_from_slice(&7u32.to_le_bytes()); // largest record in words
+    wmf.extend_from_slice(&0u16.to_le_bytes()); // parameters
+    for record in &records {
+        wmf.extend_from_slice(record);
+    }
+    wmf
+}
+
 /// The smallest PDF document the eikogram-pdf writer serializes: a catalog,
 /// a pages node and an empty page (the claricle conform test fixture).
 fn plain_pdf() -> Vec<u8> {
@@ -189,7 +233,7 @@ fn claricle_formats_lists_formats_and_the_supports_matrix() {
         .collect();
     assert_eq!(
         names,
-        ["svg", "emf", "cgm", "pdf", "ps", "png", "dib", "qr"]
+        ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "qr"]
     );
     let matrix = &body["conversion_matrix"];
     assert_eq!(matrix["svg"]["emf"], true);
@@ -199,6 +243,10 @@ fn claricle_formats_lists_formats_and_the_supports_matrix() {
     assert_eq!(matrix["svg"]["svg"], false);
     assert_eq!(matrix["png"]["svg"], true);
     assert_eq!(matrix["dib"]["pdf"], true);
+    assert_eq!(matrix["wmf"]["svg"], true);
+    assert_eq!(matrix["wmf"]["png"], true);
+    assert_eq!(matrix["svg"]["wmf"], false);
+    assert_eq!(matrix["qr"]["wmf"], false);
 }
 
 #[test]
@@ -221,6 +269,12 @@ fn claricle_supports_reports_pairs_and_rejects_unknown_formats() {
     assert_eq!(error["kind"], "invalid_format");
     assert_eq!(error["class"], "ArgumentError");
     assert_eq!(error["input"], "bmp");
+
+    let result = tool_call_result("claricle_supports", json!({"from": "wmf", "to": "png"}));
+    assert_eq!(result["structuredContent"]["supported"], true);
+
+    let result = tool_call_result("claricle_supports", json!({"from": "svg", "to": "wmf"}));
+    assert_eq!(result["structuredContent"]["supported"], false);
 }
 
 #[test]
@@ -406,6 +460,108 @@ fn claricle_conform_on_a_small_pdf_returns_the_diagnostics_v1_report() {
     assert_eq!(error["kind"], "decode");
     assert_eq!(error["class"], "DecodeError");
     assert_eq!(error["format"], "pdf");
+}
+
+#[test]
+fn claricle_convert_wmf_and_conform_postscript() {
+    // WMF is a source-only vector format: the hub plays it into the drawing
+    // model and converts it to every other format, but no pair targets wmf.
+    let wmf = wmf_rect_fixture();
+    let result = tool_call_result(
+        "claricle_convert",
+        json!({
+            "bytes_base64": base64::encode(&wmf),
+            "from": "wmf",
+            "to": "svg"
+        }),
+    );
+    assert_eq!(result["isError"], false);
+    let body = &result["structuredContent"];
+    let svg = base64::decode(
+        body["bytes_base64"]
+            .as_str()
+            .expect("bytes_base64 is a string"),
+    )
+    .expect("SVG output is base64");
+    assert!(std::str::from_utf8(&svg)
+        .expect("SVG output is UTF-8")
+        .contains("<svg"));
+    assert_eq!(body["loss"], json!({"faithful": true, "entries": []}));
+
+    let result = tool_call_result(
+        "claricle_convert",
+        json!({
+            "bytes_base64": base64::encode(&wmf),
+            "from": "svg",
+            "to": "wmf"
+        }),
+    );
+    let error = tool_error(&result);
+    assert_eq!(error["kind"], "unsupported");
+    assert_eq!(error["from"], "svg");
+    assert_eq!(error["to"], "wmf");
+
+    // PostScript conform lens: default level from the document header.
+    let result = tool_call_result(
+        "claricle_conform",
+        json!({ "bytes_base64": base64::encode(SIMPLE_PS), "format": "ps" }),
+    );
+    assert_eq!(result["isError"], false);
+    let report = &result["structuredContent"];
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["producer"]["name"], "eikogram-ps");
+    assert_eq!(report["profile"]["id"], "postscript-level-3");
+    assert_eq!(report["valid"], true);
+    assert_eq!(report["diagnostics"], json!([]));
+
+    // A named profile pins the target language level: shfill is Level 3.
+    let result = tool_call_result(
+        "claricle_conform",
+        json!({
+            "bytes_base64": base64::encode(LEVEL3_PS),
+            "format": "ps",
+            "profile": "postscript-level-1"
+        }),
+    );
+    assert_eq!(result["isError"], false);
+    let report = &result["structuredContent"];
+    assert_eq!(report["profile"]["id"], "postscript-level-1");
+    assert_eq!(report["valid"], false);
+    let diagnostics = report["diagnostics"]
+        .as_array()
+        .expect("diagnostics is an array");
+    assert!(diagnostics.iter().any(|diagnostic| {
+        diagnostic["kind"] == "level"
+            && diagnostic["requirement_id"] == "postscript.level.operator-available"
+    }));
+
+    // Grammar failures are report findings, not tool errors.
+    let result = tool_call_result(
+        "claricle_conform",
+        json!({ "bytes_base64": base64::encode(b")"), "format": "ps" }),
+    );
+    assert_eq!(result["isError"], false);
+    let report = &result["structuredContent"];
+    assert_eq!(report["valid"], false);
+    assert_eq!(report["diagnostics"][0]["kind"], "grammar");
+    assert_eq!(
+        report["diagnostics"][0]["requirement_id"],
+        "postscript.grammar.syntax"
+    );
+
+    let result = tool_call_result(
+        "claricle_conform",
+        json!({
+            "bytes_base64": base64::encode(SIMPLE_PS),
+            "format": "ps",
+            "profile": "postscript-level-4"
+        }),
+    );
+    let error = tool_error(&result);
+    assert_eq!(error["kind"], "unknown_profile");
+    assert_eq!(error["class"], "UnknownProfile");
+    assert_eq!(error["format"], "ps");
+    assert_eq!(error["profile"], "postscript-level-4");
 }
 
 #[test]

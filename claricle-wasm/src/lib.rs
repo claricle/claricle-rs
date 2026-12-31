@@ -9,7 +9,7 @@
 //! import init, { convert, supports, formats, conform } from "./pkg/claricle_wasm.js";
 //! await init();
 //!
-//! formats();                 // ["svg","emf","cgm","pdf","ps","png","dib","qr"]
+//! formats();                 // ["svg","emf","cgm","pdf","ps","wmf","png","dib","qr"]
 //! supports("svg", "png");    // true
 //! const { bytes, loss } = convert(inputBytes, "svg", "png");
 //! // bytes: Uint8Array; loss: { faithful, entries: [{ code, detail }] }

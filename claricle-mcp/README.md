@@ -17,14 +17,18 @@ the tool surface) and a binary (`claricle-mcp`, the stdio server).
 | `claricle_convert` | `{ bytes_base64, from, to }` | `{ bytes_base64, loss: { faithful, entries: [{ code, detail }] } }` |
 | `claricle_conform` | `{ bytes_base64, format, profile? }` | diagnostics-v1 report JSON |
 
-* Format names are `svg`, `emf`, `cgm`, `pdf`, `ps`, `png`, `dib`, `qr`,
-  matched case-insensitively.
+* Format names are `svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`, `dib`, `qr`,
+  matched case-insensitively. `wmf` is a source-only vector format: the hub
+  converts it to every other format, and every pair targeting `wmf` is
+  unsupported.
 * `bytes_base64` is standard base64 (RFC 4648, with or without padding).
   Converted bytes and loss entries have the same shape as `claricle-wasm`'s
   `convert` result.
 * `claricle_conform` runs the format's Rust conformance lens (`pdf`:
   profiles `pdfa4`, `pdfua2`, `wtpdf`, default `structural`; `cgm`:
-  `webcgm21`, default). A format without a lens answers a `no_conform_lens`
+  `webcgm21`, default; `ps`: profiles `postscript-level-1`,
+  `postscript-level-2`, `postscript-level-3`, default from the source's
+  `%%LanguageLevel`). A format without a lens answers a `no_conform_lens`
   error — never a fake pass.
 
 ### Error mapping
@@ -59,7 +63,8 @@ Every error body also carries `message`.
 cargo build -p claricle-mcp --release
 
 # Unit tests (base64, tool surface, protocol dispatch) plus the integration
-# suite (real SVG -> EMF, PDF conform, and a spawned-binary stdio session).
+# suite (real SVG -> EMF, WMF -> SVG, PDF and PostScript conform, and a
+# spawned-binary stdio session).
 cargo test -p claricle-mcp
 ```
 

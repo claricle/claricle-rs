@@ -1,6 +1,6 @@
 # claricle conversion-matrix ledger (schema v1)
-# One tab-separated row per ordered format pair (64 rows).
-#   from, to       format names (svg, emf, cgm, pdf, ps, png, dib, qr)
+# One tab-separated row per ordered format pair (81 rows).
+#   from, to       format names (svg, emf, cgm, pdf, ps, wmf, png, dib, qr)
 #   status         supported | unsupported
 #   lane           vector | raster | matrix (- when unsupported)
 #   projection     drawing->drawing | drawing->surface | surface->drawing |
@@ -16,6 +16,7 @@
 #   polygon-cgm     binary CGM (ISO/IEC 8632-3) drawing one green-filled polygon
 #   polygon-pdf     the hub's PDF output for polygon-cgm
 #   simple-ps       100x100 PostScript page filling one red rectangle path
+#   rect-wmf        standard WMF drawing one red-filled 60x40 rectangle
 #   rect-png        8x6 RGBA PNG with one red rectangle
 #   rect-dib        8x6 DIB with one red rectangle
 #   hello-world-qr  canonical QR bytes for "HELLO WORLD"
@@ -25,6 +26,7 @@ svg	emf	supported	vector	drawing->drawing	-	simple-svg	faithful	-
 svg	cgm	supported	vector	drawing->drawing	-	simple-svg	refused	cgm-lower-draw-field
 svg	pdf	supported	vector	drawing->drawing	-	simple-svg	lossy	run-device-paint
 svg	ps	supported	vector	drawing->drawing	-	simple-svg	refused	empty-paint,run-device-paint,shape-approximated
+svg	wmf	unsupported	-	-	no-projection	-	-	-
 svg	png	supported	raster	drawing->surface	-	simple-svg	faithful	-
 svg	dib	supported	raster	drawing->surface	-	simple-svg	faithful	-
 svg	qr	supported	matrix	drawing->matrix	-	simple-svg	refused	quiet-zone
@@ -33,6 +35,7 @@ emf	emf	unsupported	-	-	same-format	-	-	-
 emf	cgm	supported	vector	drawing->drawing	-	polygon-emf	refused	cgm-lower-line-style
 emf	pdf	supported	vector	drawing->drawing	-	polygon-emf	faithful	-
 emf	ps	supported	vector	drawing->drawing	-	polygon-emf	refused	paint-split
+emf	wmf	unsupported	-	-	no-projection	-	-	-
 emf	png	supported	raster	drawing->surface	-	polygon-emf	faithful	-
 emf	dib	supported	raster	drawing->surface	-	polygon-emf	faithful	-
 emf	qr	supported	matrix	drawing->matrix	-	polygon-emf	refused	empty-matrix
@@ -41,6 +44,7 @@ cgm	emf	supported	vector	drawing->drawing	-	polygon-cgm	faithful	-
 cgm	cgm	unsupported	-	-	same-format	-	-	-
 cgm	pdf	supported	vector	drawing->drawing	-	polygon-cgm	faithful	-
 cgm	ps	supported	vector	drawing->drawing	-	polygon-cgm	faithful	-
+cgm	wmf	unsupported	-	-	no-projection	-	-	-
 cgm	png	supported	raster	drawing->surface	-	polygon-cgm	faithful	-
 cgm	dib	supported	raster	drawing->surface	-	polygon-cgm	faithful	-
 cgm	qr	supported	matrix	drawing->matrix	-	polygon-cgm	refused	empty-matrix
@@ -49,6 +53,7 @@ pdf	emf	supported	vector	drawing->drawing	-	polygon-pdf	faithful	-
 pdf	cgm	supported	vector	drawing->drawing	-	polygon-pdf	faithful	-
 pdf	pdf	unsupported	-	-	same-format	-	-	-
 pdf	ps	supported	vector	drawing->drawing	-	polygon-pdf	faithful	-
+pdf	wmf	unsupported	-	-	no-projection	-	-	-
 pdf	png	supported	raster	drawing->surface	-	polygon-pdf	faithful	-
 pdf	dib	supported	raster	drawing->surface	-	polygon-pdf	faithful	-
 pdf	qr	supported	matrix	drawing->matrix	-	polygon-pdf	refused	empty-matrix
@@ -57,14 +62,25 @@ ps	emf	supported	vector	drawing->drawing	-	simple-ps	faithful	-
 ps	cgm	supported	vector	drawing->drawing	-	simple-ps	faithful	-
 ps	pdf	supported	vector	drawing->drawing	-	simple-ps	faithful	-
 ps	ps	unsupported	-	-	same-format	-	-	-
+ps	wmf	unsupported	-	-	no-projection	-	-	-
 ps	png	supported	raster	drawing->surface	-	simple-ps	faithful	-
 ps	dib	supported	raster	drawing->surface	-	simple-ps	faithful	-
 ps	qr	supported	matrix	drawing->matrix	-	simple-ps	refused	empty-matrix
+wmf	svg	supported	vector	drawing->drawing	-	rect-wmf	faithful	-
+wmf	emf	supported	vector	drawing->drawing	-	rect-wmf	faithful	-
+wmf	cgm	supported	vector	drawing->drawing	-	rect-wmf	faithful	-
+wmf	pdf	supported	vector	drawing->drawing	-	rect-wmf	faithful	-
+wmf	ps	supported	vector	drawing->drawing	-	rect-wmf	refused	shape-approximated
+wmf	wmf	unsupported	-	-	same-format	-	-	-
+wmf	png	supported	raster	drawing->surface	-	rect-wmf	faithful	-
+wmf	dib	supported	raster	drawing->surface	-	rect-wmf	faithful	-
+wmf	qr	supported	matrix	drawing->matrix	-	rect-wmf	refused	empty-matrix
 png	svg	supported	raster	surface->drawing	-	rect-png	faithful	-
 png	emf	supported	raster	surface->drawing	-	rect-png	faithful	-
 png	cgm	supported	raster	surface->drawing	-	rect-png	faithful	-
 png	pdf	supported	raster	surface->drawing	-	rect-png	faithful	-
 png	ps	supported	raster	surface->drawing	-	rect-png	faithful	-
+png	wmf	unsupported	-	-	no-projection	-	-	-
 png	png	unsupported	-	-	same-format	-	-	-
 png	dib	supported	raster	surface->surface	-	rect-png	faithful	-
 png	qr	supported	matrix	surface->matrix	-	rect-png	refused	module-size
@@ -73,6 +89,7 @@ dib	emf	supported	raster	surface->drawing	-	rect-dib	faithful	-
 dib	cgm	supported	raster	surface->drawing	-	rect-dib	faithful	-
 dib	pdf	supported	raster	surface->drawing	-	rect-dib	faithful	-
 dib	ps	supported	raster	surface->drawing	-	rect-dib	faithful	-
+dib	wmf	unsupported	-	-	no-projection	-	-	-
 dib	png	supported	raster	surface->surface	-	rect-dib	faithful	-
 dib	dib	unsupported	-	-	same-format	-	-	-
 dib	qr	supported	matrix	surface->matrix	-	rect-dib	refused	module-size
@@ -81,6 +98,7 @@ qr	emf	supported	matrix	matrix->drawing	-	hello-world-qr	faithful	-
 qr	cgm	supported	matrix	matrix->drawing	-	hello-world-qr	faithful	-
 qr	pdf	supported	matrix	matrix->drawing	-	hello-world-qr	faithful	-
 qr	ps	supported	matrix	matrix->drawing	-	hello-world-qr	refused	shape-approximated
+qr	wmf	unsupported	-	-	no-projection	-	-	-
 qr	png	supported	matrix	matrix->surface	-	hello-world-qr	faithful	-
 qr	dib	supported	matrix	matrix->surface	-	hello-world-qr	faithful	-
 qr	qr	unsupported	-	-	same-format	-	-	-

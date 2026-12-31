@@ -16,8 +16,9 @@ loud).
 ## Conformance
 
 `claricle::conform` composes the Rust conformance lenses folded into the
-format crates (`eikogram_pdf::conform`, `eikogram_cgm::conform`) and returns
-the diagnostics-v1 `lens_core::Report` (claricle/claricle#172):
+format crates (`eikogram_pdf::conform`, `eikogram_cgm::conform`,
+`eikogram_ps::conform`) and returns the diagnostics-v1 `lens_core::Report`
+(claricle/claricle#172):
 
 ```rust
 let report = claricle::conform(input, Format::Pdf, Some("pdfa4"))?;
@@ -31,42 +32,51 @@ for diagnostic in report.diagnostics() {
 |---|---|---|
 | `pdf` | `eikogram-pdf` (`conform` module) | `pdfa4`, `pdfua2`, `wtpdf` (`structural`) |
 | `cgm` | `eikogram-cgm` (`conform` module) | `webcgm21` (`webcgm21`) |
+| `ps` | `eikogram-ps` (`conform` module) | `postscript-level-1`, `postscript-level-2`, `postscript-level-3` (the source's `%%LanguageLevel`, Level 3 when absent or outside 1..3) |
 
 `profile: None` runs the lens's default profile. A format with no Rust
-conformance lens (SVG, EMF, PostScript, PNG, DIB, QR) answers
+conformance lens (SVG, EMF, WMF, PNG, DIB, QR) answers
 `Error::NoConformLens` — never a fake pass; an undefined profile answers
-`Error::UnknownProfile`, and unparseable bytes `Error::Decode`. The report
+`Error::UnknownProfile`, and unparseable bytes `Error::Decode`. For
+PostScript, grammar failures are findings in the returned report
+(`postscript.grammar.syntax`) rather than a decode error, and a DOS/Windows
+binary-preview EPS container validates the program section its header
+declares. The report
 is the diagnostics-v1 model of `eikogram::diagnostics` (formerly the
 standalone lens-core crate), re-exported here as `claricle::lens_core`; it
 is the same wire model the Ruby lens gems return (`claricle/lens_core`).
 
 ## Format coverage
 
-| from \ to | `svg` | `emf` | `cgm` | `pdf` | `ps` | `png` | `dib` | `qr` |
-|-----------|-------|-------|-------|-------|------|-------|-------|------|
-| `svg`     | —     | YES   | YES   | YES   | YES  | YES   | YES   | YES  |
-| `emf`     | YES   | —     | YES   | YES   | YES  | YES   | YES   | YES  |
-| `cgm`     | YES   | YES   | —     | YES   | YES  | YES   | YES   | YES  |
-| `pdf`     | YES   | YES   | YES   | —     | YES  | YES   | YES   | YES  |
-| `ps`      | YES   | YES   | YES   | YES   | —    | YES   | YES   | YES  |
-| `png`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES  |
-| `dib`     | YES   | YES   | YES   | YES   | YES  | YES   | —     | YES  |
-| `qr`      | YES   | YES   | YES   | YES   | YES  | YES   | YES   | —    |
+| from \ to | `svg` | `emf` | `cgm` | `pdf` | `ps` | `wmf` | `png` | `dib` | `qr` |
+|-----------|-------|-------|-------|-------|------|-------|-------|-------|------|
+| `svg`     | —     | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES  |
+| `emf`     | YES   | —     | YES   | YES   | YES  | —     | YES   | YES   | YES  |
+| `cgm`     | YES   | YES   | —     | YES   | YES  | —     | YES   | YES   | YES  |
+| `pdf`     | YES   | YES   | YES   | —     | YES  | —     | YES   | YES   | YES  |
+| `ps`      | YES   | YES   | YES   | YES   | —    | —     | YES   | YES   | YES  |
+| `wmf`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES  |
+| `png`     | YES   | YES   | YES   | YES   | YES  | —     | —     | YES   | YES  |
+| `dib`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | —     | YES  |
+| `qr`      | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | —    |
 
-`YES` marks a pair wired in the hub. `—` answers `Error::Unsupported`.
+`YES` marks a pair wired in the hub. `—` answers `Error::Unsupported`. WMF
+is a source-only vector format: the hub plays WMF into the drawing model
+but has no WMF writer, so every pair targeting `wmf` is unsupported.
 
 ### Conversion coverage gate and ledger
 
 The `YES`/`—` matrix above is locked to the deterministic conversion ledger
 [`tests/fixtures/conversion-matrix.tsv`](tests/fixtures/conversion-matrix.tsv)
 (claricle/claricle#193): one tab-separated row for every ordered format pair
-(all 64 pairs, including the 8 same-format `unsupported` rows), recording the
-lane and projection the pair composes through, the canonical source fixture
-its evidence uses, and the measured outcome with its loss codes.
+(all 81 pairs, including the 9 same-format `unsupported` rows and the 8
+source-only WMF target rows), recording the lane and projection the pair
+composes through, the canonical source fixture its evidence uses, and the
+measured outcome with its loss codes.
 
 | column | values |
 |---|---|
-| `from`, `to` | format names (`svg`, `emf`, `cgm`, `pdf`, `ps`, `png`, `dib`, `qr`) |
+| `from`, `to` | format names (`svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`, `dib`, `qr`) |
 | `status` | `supported` (wired in the hub via `claricle::supports`) or `unsupported` |
 | `lane` | `vector`, `raster`, or `matrix` (`-` when unsupported) |
 | `projection` | `drawing->drawing`, `drawing->surface`, `surface->drawing`, `surface->surface`, `drawing->matrix`, `matrix->drawing`, `matrix->surface`, or `surface->matrix` (`-` when unsupported) |
@@ -83,17 +93,19 @@ documented under [Loss semantics](#loss-semantics)). The canonical fixtures
 are small builders in `tests/matrix.rs`: `simple-svg` (10x10 SVG, one red
 rectangle), `polygon-emf` and `polygon-pdf` (the hub's EMF/PDF output for the
 CGM polygon), `polygon-cgm` (binary CGM, one green-filled polygon),
-`simple-ps` (100x100 PostScript fill path), `rect-png` and `rect-dib` (8x6
-raster, one red rectangle), and `hello-world-qr` (canonical QR bytes).
+`simple-ps` (100x100 PostScript fill path), `rect-wmf` (standard WMF drawing
+one red-filled 60x40 rectangle), `rect-png` and `rect-dib` (8x6 raster, one
+red rectangle), and `hello-world-qr` (canonical QR bytes).
 
-On those fixtures 43 of the 56 supported pairs are `faithful`, one is `lossy`
-(`svg -> pdf`: `run-device-paint`), and 12 are `refused`: `svg -> cgm`
+On those fixtures 49 of the 64 supported pairs are `faithful`, one is `lossy`
+(`svg -> pdf`: `run-device-paint`), and 14 are `refused`: `svg -> cgm`
 (`cgm-lower-draw-field`), `svg -> ps` (`empty-paint`, `run-device-paint`,
 `shape-approximated`), `svg -> qr` (`quiet-zone`), `emf -> cgm`
 (`cgm-lower-line-style`), `emf -> ps` (`paint-split`), `emf -> qr`,
-`cgm -> qr`, `pdf -> qr`, and `ps -> qr` (`empty-matrix`), `png -> qr` and
-`dib -> qr` (`module-size`), and `qr -> ps` (`shape-approximated`). The QR
-refusals are ordinary non-symbol drawings; a matrix-symbol source produced by
+`cgm -> qr`, `pdf -> qr`, `ps -> qr` and `wmf -> qr` (`empty-matrix`),
+`wmf -> ps` (`shape-approximated`), `png -> qr` and `dib -> qr`
+(`module-size`), and `qr -> ps` (`shape-approximated`). The QR refusals are
+ordinary non-symbol drawings; a matrix-symbol source produced by
 `qr -> svg` / `cgm` / `pdf` / `png` / `dib` round-trips back to `qr`
 faithfully (`tests/convert.rs`). The ledger's `outcome` and `loss_codes`
 columns are the per-pair lossiness summary.
@@ -134,18 +146,25 @@ per-pair ceiling (default 10,000 ms) and a total ceiling (default 120,000 ms),
 overridable with `CLARICLE_PERF_PAIR_BUDGET_MS` and
 `CLARICLE_PERF_TOTAL_BUDGET_MS`.
 
-### Vector lane (`svg`, `emf`, `cgm`, `pdf`, `ps`)
+### Vector lane (`svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`)
 
 Every ordered vector pair composes `source -> Drawing -> target` through the
-`ToDrawing` / `FromDrawing` projections:
+`ToDrawing` / `FromDrawing` projections; WMF is a source-only format (it has
+a `ToDrawing` playback but no `FromDrawing` writer):
 
 | format | source decode `ToDrawing` | target encode `FromDrawing` |
 |--------|---------------------------|-----------------------------|
 | `svg`  | `eikogram-svg` (`SvgSource`, the emfsvg-parity ingest) | `eikogram-svg` (`Document::from_drawing`, `EmfsvgSvgBuilder` profile) |
-| `emf`  | `eikogram-emf` 0.1.0 | `eikogram-emf` 0.1.0 (`drawing_to_emf`) |
+| `emf`  | `eikogram-emf` 0.1.1 | `eikogram-emf` 0.1.1 (`drawing_to_emf`) |
 | `cgm`  | `eikogram-cgm` 0.1.2 (binary and clear-text encodings) | `eikogram-cgm` 0.1.2 |
 | `pdf`  | `eikogram-pdf` 0.1.2 (first page) | `eikogram-pdf` 0.1.2 (`drawing_to_document`, `to_bytes`) |
-| `ps`   | `eikogram-ps` 0.1.4 (PS/EPS source, first page) | `eikogram-ps` 0.1.4 (`drawing_to_postscript`) |
+| `ps`   | `eikogram-ps` 0.1.6 (PS/EPS source, first page) | `eikogram-ps` 0.1.6 (`drawing_to_postscript`) |
+| `wmf`  | `eikogram-emf` 0.1.1 (`wmf::parse`, `eikogram::wmf::playback`; standard and placeable WMF) | — (no WMF writer) |
+
+WMF playback records what the drawing model cannot express as stable `wmf-*`
+loss codes in the same `LossReport`, and a whole-projection playback failure
+(a degenerate placeable box or a standard WMF with nothing drawn) answers
+`Error::Projection` with the `wmf-playback` entry.
 
 ### Raster lane (`png`, `dib`)
 
@@ -153,12 +172,13 @@ Every ordered vector pair composes `source -> Drawing -> target` through the
 published `eikopixel-png` 0.2.0 and `eikopixel-dib` 0.1.0 format models
 (`ToSurface` / `FromSurface`).
 
-Every vector source (`svg`, `emf`, `cgm`, `pdf`, `ps`) -> `png` / `dib` composes
-`source -> Drawing -> Surface -> target` through the `eikogram` 0.1.4
+Every vector source (`svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`) -> `png` / `dib`
+composes `source -> Drawing -> Surface -> target` through the `eikogram` 0.1.4
 rasterization lane (`eikogram::raster::rasterize`, the `raster` feature) at
 scale 1.0 with a transparent background: the `eikogram-svg`/`eikogram-emf`/
-`eikogram-cgm`/`eikogram-pdf`/`eikogram-ps` drawing projection, then the
-rasterizer, then the `eikopixel-png` / `eikopixel-dib` surface projection.
+`eikogram-cgm`/`eikogram-pdf`/`eikogram-ps`/`eikogram-emf` WMF drawing
+projection, then the rasterizer, then the `eikopixel-png` / `eikopixel-dib`
+surface projection.
 
 Every raster source (`png`, `dib`) -> vector target (`svg`, `emf`, `cgm`,
 `pdf`, `ps`) composes `source -> Surface -> Drawing -> target` through the
@@ -194,14 +214,19 @@ input; `qr -> svg` emits the hub's standard SVG through the drawing model
 ### Not yet wired
 
 * Same-format pairs are not conversions and answer `Error::Unsupported`.
+* `wmf` is source-only: the hub has no WMF writer, so every pair targeting
+  `wmf` answers `Error::Unsupported`.
 
 ## Loss semantics
 
-The hub returns target bytes with any losses from PostScript input and PDF
-output, in projection order. A PS program without `showpage` uses its implicit
-page. For binary EPS, the hub reads the program section specified by the
-header. Legacy comment bytes are accepted while the program itself must
-decode as UTF-8. Invalid program text and parse failures return `Error::Decode`.
+The hub returns target bytes with any losses from PostScript input, WMF
+playback, and PDF output, in projection order. A PS program without
+`showpage` uses its implicit page. For binary EPS, the hub reads the program
+section specified by the header. Legacy comment bytes are accepted while the
+program itself must decode as UTF-8. Invalid program text and parse failures
+return `Error::Decode`. For WMF, a malformed metafile or a damaged record
+stream answers `Error::Decode`; recoverable playback losses ride the
+`LossReport` next to the converted bytes.
 
 When a projection cannot produce a result, or a strict projection would
 lose information, the hub returns `Error::Projection` with the `LossReport`.
@@ -225,6 +250,14 @@ Some common sources of projection loss are:
   fill/stroke run (`paint-split`); `ps` sources report losses for content
   the drawing does not model (`operator-unsupported`,
   `color-space-cmyk`, `fill-rule`, `page-multiple`);
+* `wmf` sources — WMF playback records the stable `wmf-*` loss codes for
+  what the drawing model cannot express (`wmf-record-unsupported`,
+  `wmf-escape-unsupported`, `wmf-version-unsupported`,
+  `wmf-map-mode-unsupported`, `wmf-text-options-unsupported`,
+  `wmf-pen-style-unsupported`, and the rest of the WMF loss-code table)
+  while still returning the drawing; `wmf -> ps` lowers the rectangle shape
+  as its path (`shape-approximated`), and a whole-projection playback
+  failure refuses with `wmf-playback`;
 * every vector -> raster pair — content the rasterizer does not model (text
   runs, embedded images, pattern and hatch fills, `clip-from-path`) answers
   the rasterizer's loss code (`text`, `image`, `pattern-fill`, `hatch-fill`,
@@ -254,7 +287,7 @@ npm install claricle-wasm
 ```js
 const { convert, supports, formats, conform } = require("claricle-wasm");
 
-formats();                  // ["svg", "emf", "cgm", "pdf", "ps", "png", "dib", "qr"]
+formats();                  // ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "qr"]
 supports("svg", "png");    // true
 supports("png", "svg");    // true (raster -> vector tracing)
 const { bytes, loss } = convert(inputBytes, "svg", "png");
@@ -297,7 +330,9 @@ cannot carry, `convert` throws a `ProjectionError` (`err.kind =
 "projection"`) whose `err.loss` is the same report; unknown format names
 throw `ArgumentError`, same-format pairs `UnsupportedConversion`, bad input
 `DecodeError`. `conform(bytes, format, profile?)` runs the Rust lens (`pdf`:
-`pdfa4`, `pdfua2`, `wtpdf`, default `structural`; `cgm`: `webcgm21`) and
+`pdfa4`, `pdfua2`, `wtpdf`, default `structural`; `cgm`: `webcgm21`; `ps`:
+`postscript-level-1`, `postscript-level-2`, `postscript-level-3`, default
+from the source's `%%LanguageLevel`) and
 returns the diagnostics-v1 report object; formats without a lens throw
 `NoConformLens`, an unknown profile `UnknownProfile`. See
 `claricle-wasm/README.md` for the complete error table and loss codes.
@@ -305,7 +340,8 @@ returns the diagnostics-v1 report object; formats without a lens throw
 ### Size and build
 
 The single `claricle_wasm_bg.wasm` contains the whole hub (all format
-models, the raster/tracing lanes and the PDF/CGM conformance lenses) with no
+models, the raster/tracing lanes and the PDF/CGM/PostScript conformance
+lenses) with no
 per-format tree shaking (`claricle_wasm_bg.wasm` was 2.41 MiB after
 wasm-bindgen and 2.05 MiB after optional `wasm-opt -Oz` in the 0.1.0 build;
 the `npm pack` tarball is 847 kB). Serve the wasm with
