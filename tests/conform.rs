@@ -408,6 +408,11 @@ fn formats_without_a_rust_lens_answer_no_conform_lens() {
         Format::Wmf,
         Format::Png,
         Format::Dib,
+        Format::Jpeg,
+        Format::Webp,
+        Format::Tiff,
+        Format::Gif,
+        Format::Bmp,
         Format::Qr,
     ] {
         assert!(!format.has_conform_lens(), "{format}");

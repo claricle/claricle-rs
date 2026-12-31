@@ -17,10 +17,10 @@ the tool surface) and a binary (`claricle-mcp`, the stdio server).
 | `claricle_convert` | `{ bytes_base64, from, to }` | `{ bytes_base64, loss: { faithful, entries: [{ code, detail }] } }` |
 | `claricle_conform` | `{ bytes_base64, format, profile? }` | diagnostics-v1 report JSON |
 
-* Format names are `svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`, `dib`, `qr`,
-  matched case-insensitively. `wmf` is a source-only vector format: the hub
-  converts it to every other format, and every pair targeting `wmf` is
-  unsupported.
+* Format names are `svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`, `dib`,
+  `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `qr`, matched case-insensitively.
+  `wmf` is a source-only vector format: the hub converts it to every other
+  format, and every pair targeting `wmf` is unsupported.
 * `bytes_base64` is standard base64 (RFC 4648, with or without padding).
   Converted bytes and loss entries have the same shape as `claricle-wasm`'s
   `convert` result.

@@ -11,9 +11,10 @@
 //! eikogram-cgm -> eikogram                     (CGM projection)
 //! eikogram-pdf -> eikogram                     (PDF projection)
 //! eikogram-ps -> eikogram                      (PostScript projection)
-//! eikogram -> eikogram::raster -> eikopixel    (vector -> PNG/DIB rasterization)
-//! eikopixel -> eikogram::tracing -> eikogram   (PNG/DIB -> vector tracing)
+//! eikogram -> eikogram::raster -> eikopixel    (vector -> rasterization)
+//! eikopixel -> eikogram::tracing -> eikogram   (raster -> vector tracing)
 //! eikopixel-png <-> eikopixel <-> eikopixel-dib (PNG <-> DIB raster lane)
+//! eikopixel-jpeg/webp/tiff/gif/bmp -> eikopixel (codec raster lane)
 //! eikomatrix-qr -> eikomatrix -> eikogram / eikopixel (QR lane)
 //! ```
 //!
@@ -38,17 +39,22 @@
 //! (`ToMatrix` / `FromMatrix`) and the QR projections onto the drawing and
 //! surface super-models.
 //!
-//! | from \ to | `svg` | `emf` | `cgm` | `pdf` | `ps` | `wmf` | `png` | `dib` | `qr` |
-//! |-----------|-------|-------|-------|-------|------|-------|-------|-------|------|
-//! | `svg`     | —     | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES  |
-//! | `emf`     | YES   | —     | YES   | YES   | YES  | —     | YES   | YES   | YES  |
-//! | `cgm`     | YES   | YES   | —     | YES   | YES  | —     | YES   | YES   | YES  |
-//! | `pdf`     | YES   | YES   | YES   | —     | YES  | —     | YES   | YES   | YES  |
-//! | `ps`      | YES   | YES   | YES   | YES   | —    | —     | YES   | YES   | YES  |
-//! | `wmf`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES  |
-//! | `png`     | YES   | YES   | YES   | YES   | YES  | —     | —     | YES   | YES  |
-//! | `dib`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | —     | YES  |
-//! | `qr`      | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | —    |
+//! | from \ to | `svg` | `emf` | `cgm` | `pdf` | `ps` | `wmf` | `png` | `dib` | `jpeg` | `webp` | `tiff` | `gif` | `bmp` | `qr` |
+//! |-----------|-------|-------|-------|-------|------|-------|-------|-------|--------|--------|--------|-------|-------|------|
+//! | `svg`     | —     | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES  |
+//! | `emf`     | YES   | —     | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES  |
+//! | `cgm`     | YES   | YES   | —     | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES  |
+//! | `pdf`     | YES   | YES   | YES   | —     | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES  |
+//! | `ps`      | YES   | YES   | YES   | YES   | —    | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES  |
+//! | `wmf`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES  |
+//! | `png`     | YES   | YES   | YES   | YES   | YES  | —     | —     | YES   | YES    | YES    | YES    | YES   | YES   | YES  |
+//! | `dib`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | —     | YES    | YES    | YES    | YES   | YES   | YES  |
+//! | `jpeg`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | —      | YES    | YES    | YES   | YES   | YES  |
+//! | `webp`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | —      | YES    | YES   | YES   | YES  |
+//! | `tiff`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | —      | YES   | YES   | YES  |
+//! | `gif`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | —     | YES   | YES  |
+//! | `bmp`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | —     | YES  |
+//! | `qr`      | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | —    |
 //!
 //! * **Vector (`Svg`, `Emf`, `Cgm`, `Pdf`, `Ps`, `Wmf`)** — every ordered pair
 //!   composes `source -> Drawing -> target`: SVG through the `eikogram-svg`
@@ -61,20 +67,34 @@
 //!   `eikogram_emf::eikogram::wmf::playback`), and the hub has no WMF writer,
 //!   so every pair targeting `wmf` answers [`Error::Unsupported`]. CGM input
 //!   accepts both the binary and the clear-text encodings.
-//! * **Raster (`Png`, `Dib`)** — `Png <-> Dib` composes through the
-//!   `eikopixel` [`Surface`](eikopixel::Surface) with the projections of the
-//!   published `eikopixel-png` 0.2.0 and `eikopixel-dib` 0.1.0 crates.
-//!   Vector -> raster composes `source -> Drawing -> Surface -> target`
-//!   through the `eikogram` rasterization lane (`eikogram::raster::rasterize`,
-//!   the `raster` feature) at scale 1.0 with a transparent background; it is
-//!   faithful or loud like every other pair. Raster -> vector composes
+//! * **Raster (`Png`, `Dib`, `Jpeg`, `Webp`, `Tiff`, `Gif`, `Bmp`)** — the
+//!   hub's raster surface is the `eikopixel` 0.2 [`Surface`](eikopixel::Surface).
+//!   The five published codec crates — `eikopixel-jpeg` 0.1.0,
+//!   `eikopixel-webp` 0.1.0, `eikopixel-tiff` 0.1.0, `eikopixel-gif` 0.1.0 and
+//!   `eikopixel-bmp` 0.1.0 — decode to and encode from it with
+//!   `EncodeOptions::default()` (JPEG quality 85 with 4:2:0 chroma
+//!   subsampling, WebP lossless, TIFF uncompressed), and their decode/encode
+//!   `LossReport`s compose into the hub's report. `Png` and `Dib` still
+//!   project through the `eikopixel-png` 0.2.0 and `eikopixel-dib` 0.1.0
+//!   models on the `eikopixel` 0.1 line (as do `eikogram` and
+//!   `eikomatrix-qr`); the hub bridges the two surface models at that
+//!   boundary, lifting 0.1 layouts totally and reducing 16-bit channels
+//!   (`bit_depth_reduced`) or converting CMYK (`colorspace_converted`) on the
+//!   way back. Vector -> raster composes
+//!   `source -> Drawing -> Surface -> target` through the `eikogram`
+//!   rasterization lane (`eikogram::raster::rasterize`, the `raster` feature)
+//!   at scale 1.0 with a transparent background; it is faithful or loud like
+//!   every other pair. Raster -> vector composes
 //!   `source -> Surface -> Drawing -> target`: the `eikopixel` surface is
 //!   traced through the `eikogram` tracing lane (`eikogram::tracing::trace`,
 //!   the `tracing` feature) with the default [`eikogram::TracingOptions`] —
 //!   exact colours, exact pixel-boundary polygons, transparent pixels as
 //!   background — and the resulting drawing is projected into the vector
-//!   target through the vector lane's `FromDrawing` projection. The tracing
-//!   loss report composes ahead of the target projection's losses.
+//!   target through the vector lane's `FromDrawing` projection. Decode
+//!   losses, surface-bridge losses and the tracing loss report compose ahead
+//!   of the target projection's losses. Raster -> raster composes
+//!   `source -> Surface -> target`, merging the decode and encode reports in
+//!   order.
 //! * **Matrix (`Qr`)** — the QR lane composes through the `eikomatrix`
 //!   matrix-symbol super-model: `eikomatrix-qr` 0.1.1 projects a `QrMatrix`
 //!   to and from `eikomatrix::Matrix` (`ToMatrix` / `FromMatrix`), to and
@@ -82,7 +102,11 @@
 //!   module-unit shapes), and to and from the `eikopixel` pixel surface
 //!   (`ToSurface` / `FromSurface`). `Qr` therefore converts to and from
 //!   every vector and raster format the hub wires, `Qr <-> Svg` and
-//!   `Qr <-> Png` rounding through the symbol itself.
+//!   `Qr <-> Png` rounding through the symbol itself. A raster source —
+//!   `Png`, `Dib` or any codec format — decodes to the pixel surface and is
+//!   expanded to RGBA-8 for `eikomatrix_qr::from_surface`; `Qr` -> raster
+//!   encodes the symbol surface through the target's surface projection or
+//!   codec encoder.
 //!
 //!   **The `Qr` byte representation.** A QR symbol is a module matrix, not
 //!   a file format, so its bytes are ambiguous; the hub fixes one canonical
@@ -141,6 +165,13 @@
 //!   (text runs, embedded images, pattern and hatch fills, `clip-from-path`)
 //!   answers the rasterizer's loss code (`text`, `image`, `pattern-fill`,
 //!   `hatch-fill`, `clip-from-path`);
+//! * the raster codec formats (`jpeg`, `webp`, `tiff`, `gif`, `bmp`) — the
+//!   codec crates' stable loss codes compose into the hub report:
+//!   `lossy_compression`, `alpha_dropped`, `chroma_subsampling`,
+//!   `metadata_dropped`, `bit_depth_reduced`, `animation_first_frame_only`,
+//!   `multi_page_first_page_only`, `associated_alpha`, `palette_quantisation`,
+//!   `alpha_binarized`, and `colorspace_converted`; an entry without the
+//!   codecs' `code: detail` prefix is recorded as `codec-loss`;
 //! * every raster -> vector pair — the tracer records what the pixel grid
 //!   cannot represent: partial-alpha pixels (`partial-alpha`), more distinct
 //!   colours than the colour-band threshold (`color-bands`), dropped small
@@ -154,7 +185,7 @@ use std::borrow::Cow;
 use std::fmt;
 
 use eikomatrix_qr::QrMatrix;
-use eikopixel::{FromSurface, ToSurface};
+use eikopixel_01::{FromSurface, ToSurface};
 
 /// The diagnostics-v1 report model [`conform`] returns
 /// (`eikogram::diagnostics`; formerly the standalone lens-core crate).
@@ -176,6 +207,13 @@ pub enum Format {
     Wmf,
     Png,
     Dib,
+    /// The five published raster codec crates: JPEG, WebP, TIFF, GIF, BMP
+    /// (all projected through the `eikopixel` 0.2 pixel surface).
+    Jpeg,
+    Webp,
+    Tiff,
+    Gif,
+    Bmp,
     /// A QR symbol; the bytes are the standalone PNG rendering of the
     /// symbol (`eikomatrix_qr::to_png` with default options).
     Qr,
@@ -183,7 +221,7 @@ pub enum Format {
 
 impl Format {
     /// The format's lower-case name (`svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`,
-    /// `png`, `dib`, `qr`).
+    /// `png`, `dib`, `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `qr`).
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
@@ -195,6 +233,11 @@ impl Format {
             Format::Wmf => "wmf",
             Format::Png => "png",
             Format::Dib => "dib",
+            Format::Jpeg => "jpeg",
+            Format::Webp => "webp",
+            Format::Tiff => "tiff",
+            Format::Gif => "gif",
+            Format::Bmp => "bmp",
             Format::Qr => "qr",
         }
     }
@@ -213,7 +256,16 @@ impl Format {
     /// pixel surface).
     #[must_use]
     pub fn is_raster(self) -> bool {
-        matches!(self, Format::Png | Format::Dib)
+        matches!(
+            self,
+            Format::Png
+                | Format::Dib
+                | Format::Jpeg
+                | Format::Webp
+                | Format::Tiff
+                | Format::Gif
+                | Format::Bmp
+        )
     }
 
     /// Whether this format is a matrix format (it projects to the
@@ -247,7 +299,7 @@ impl Format {
     /// format.
     #[must_use]
     pub fn has_surface_projection(self) -> bool {
-        matches!(self, Format::Png | Format::Dib)
+        self.is_raster()
     }
 
     /// Whether the hub wires an `eikomatrix` matrix-symbol projection for
@@ -367,8 +419,11 @@ pub fn convert(bytes: &[u8], from: Format, to: Format) -> Result<(Vec<u8>, LossR
         return Ok((output, loss));
     }
     if from.has_surface_projection() && to.has_surface_projection() {
-        let surface = surface_from(bytes, from)?;
-        return surface_to(&surface, to);
+        let mut loss = LossReport::faithful();
+        let surface = surface_from(bytes, from, &mut loss)?;
+        let (output, target_loss) = surface_to(&surface, to)?;
+        loss.merge(target_loss);
+        return Ok((output, loss));
     }
     if from.has_matrix_projection() || to.has_matrix_projection() {
         return matrix_convert(bytes, from, to);
@@ -461,9 +516,17 @@ pub fn conform(
             let program = eps_program(bytes)?;
             Ok(eikogram_ps::conform::validate(program, level))
         }
-        Format::Svg | Format::Emf | Format::Wmf | Format::Png | Format::Dib | Format::Qr => {
-            Err(Error::NoConformLens { format: from })
-        }
+        Format::Svg
+        | Format::Emf
+        | Format::Wmf
+        | Format::Png
+        | Format::Dib
+        | Format::Jpeg
+        | Format::Webp
+        | Format::Tiff
+        | Format::Gif
+        | Format::Bmp
+        | Format::Qr => Err(Error::NoConformLens { format: from }),
     }
 }
 
@@ -497,9 +560,17 @@ fn conform_profiles(format: Format) -> Vec<&'static str> {
         Format::Pdf => eikogram_pdf::conform::known_profiles(),
         Format::Cgm => vec![eikogram_cgm::conform::PROFILE_NAME],
         Format::Ps => POSTSCRIPT_PROFILES.to_vec(),
-        Format::Svg | Format::Emf | Format::Wmf | Format::Png | Format::Dib | Format::Qr => {
-            Vec::new()
-        }
+        Format::Svg
+        | Format::Emf
+        | Format::Wmf
+        | Format::Png
+        | Format::Dib
+        | Format::Jpeg
+        | Format::Webp
+        | Format::Tiff
+        | Format::Gif
+        | Format::Bmp
+        | Format::Qr => Vec::new(),
     }
 }
 
@@ -515,6 +586,7 @@ fn vector_to_raster(drawing: &Drawing, to: Format) -> Result<(Vec<u8>, LossRepor
     let options = eikogram::raster::RasterOptions::default();
     let surface = eikogram::raster::rasterize(drawing, &options)
         .map_err(|loss| Error::Projection { loss })?;
+    let surface = surface_from_legacy(surface);
     surface_to(&surface, to)
 }
 
@@ -534,8 +606,9 @@ fn traced_drawing_from(
     format: Format,
     loss: &mut LossReport,
 ) -> Result<Drawing, Error> {
-    let surface = surface_from(bytes, format)?;
-    let traced = eikogram::trace(&surface, &eikogram::TracingOptions::default());
+    let surface = surface_from(bytes, format, loss)?;
+    let legacy = surface_to_legacy(&surface, loss).map_err(|loss| Error::Projection { loss })?;
+    let traced = eikogram::trace(&legacy, &eikogram::TracingOptions::default());
     let (drawing, tracing_loss) = traced.map_err(|error| Error::Projection {
         loss: lift_tracing_error(error),
     })?;
@@ -693,7 +766,14 @@ fn drawing_from(bytes: &[u8], format: Format, loss: &mut LossReport) -> Result<D
             loss.merge(playback_loss);
             Ok(drawing)
         }
-        Format::Png | Format::Dib | Format::Qr => Err(Error::Unsupported {
+        Format::Png
+        | Format::Dib
+        | Format::Jpeg
+        | Format::Webp
+        | Format::Tiff
+        | Format::Gif
+        | Format::Bmp
+        | Format::Qr => Err(Error::Unsupported {
             from: format,
             to: format,
         }),
@@ -761,7 +841,15 @@ fn drawing_to(drawing: &Drawing, format: Format) -> Result<(Vec<u8>, LossReport)
                 .map_err(|loss| Error::Projection { loss })?;
             Ok((bytes, LossReport::faithful()))
         }
-        Format::Wmf | Format::Png | Format::Dib | Format::Qr => Err(Error::Unsupported {
+        Format::Wmf
+        | Format::Png
+        | Format::Dib
+        | Format::Jpeg
+        | Format::Webp
+        | Format::Tiff
+        | Format::Gif
+        | Format::Bmp
+        | Format::Qr => Err(Error::Unsupported {
             from: format,
             to: format,
         }),
@@ -772,28 +860,61 @@ fn drawing_to(drawing: &Drawing, format: Format) -> Result<(Vec<u8>, LossReport)
 // The raster lane: bytes -> Surface -> bytes.
 // ---------------------------------------------------------------------------
 
-/// Decodes `bytes` as `format` and projects it into an `eikopixel` pixel
-/// surface through the format model's `ToSurface` impl.
-fn surface_from(bytes: &[u8], format: Format) -> Result<eikopixel::Surface, Error> {
+/// Decodes `bytes` as `format` and projects it into an `eikopixel` 0.2 pixel
+/// surface. Decode losses (the codec crates' `LossReport`) are merged into
+/// `loss`; PNG and DIB project through their `eikopixel-png` / `eikopixel-dib`
+/// 0.1-line models and the surface is lifted to the 0.2 model.
+fn surface_from(
+    bytes: &[u8],
+    format: Format,
+    loss: &mut LossReport,
+) -> Result<eikopixel::Surface, Error> {
     match format {
         Format::Png => {
             let png = eikopixel_png::Png::decode(bytes).map_err(|error| Error::Decode {
                 format,
                 detail: error.to_string(),
             })?;
-            png.to_surface().map_err(|loss| Error::Projection {
+            let surface = png.to_surface().map_err(|loss| Error::Projection {
                 loss: lift_surface_loss(loss),
-            })
+            })?;
+            Ok(surface_from_legacy(surface))
         }
         Format::Dib => {
             let image = eikopixel_dib::DibImage::parse(bytes).map_err(|error| Error::Decode {
                 format,
                 detail: error.to_string(),
             })?;
-            image.to_surface().map_err(|loss| Error::Projection {
+            let surface = image.to_surface().map_err(|loss| Error::Projection {
                 loss: lift_surface_loss(loss),
-            })
+            })?;
+            Ok(surface_from_legacy(surface))
         }
+        Format::Jpeg => decode_codec(
+            format,
+            eikopixel_jpeg::decode(bytes).map_err(|error| error.to_string()),
+            loss,
+        ),
+        Format::Webp => decode_codec(
+            format,
+            eikopixel_webp::decode(bytes).map_err(|error| error.to_string()),
+            loss,
+        ),
+        Format::Tiff => decode_codec(
+            format,
+            eikopixel_tiff::decode(bytes).map_err(|error| error.to_string()),
+            loss,
+        ),
+        Format::Gif => decode_codec(
+            format,
+            eikopixel_gif::decode(bytes).map_err(|error| error.to_string()),
+            loss,
+        ),
+        Format::Bmp => decode_codec(
+            format,
+            eikopixel_bmp::decode(bytes).map_err(|error| error.to_string()),
+            loss,
+        ),
         Format::Svg
         | Format::Emf
         | Format::Cgm
@@ -807,31 +928,312 @@ fn surface_from(bytes: &[u8], format: Format) -> Result<eikopixel::Surface, Erro
     }
 }
 
+/// Merges a codec crate's decode result into the hub's surface and loss
+/// report: decode failures answer [`Error::Decode`] with the crate's message,
+/// decode losses compose into `loss`.
+fn decode_codec(
+    format: Format,
+    result: Result<(eikopixel::Surface, eikopixel::LossReport), String>,
+    loss: &mut LossReport,
+) -> Result<eikopixel::Surface, Error> {
+    let (surface, report) = result.map_err(|detail| Error::Decode { format, detail })?;
+    loss.merge(lift_codec_loss(report));
+    Ok(surface)
+}
+
+/// Lifts an `eikopixel` 0.1 surface (the super-model line used by
+/// `eikopixel-png`, `eikopixel-dib`, `eikogram` and `eikomatrix-qr`) into the
+/// 0.2 surface the codec crates operate on. The 0.1 layout vocabulary is a
+/// subset of the 0.2 vocabulary, so the projection is total.
+fn surface_from_legacy(surface: eikopixel_01::Surface) -> eikopixel::Surface {
+    let color_type = match surface.color_type {
+        eikopixel_01::ColorType::Rgba8 => eikopixel::ColorType::Rgba8,
+        eikopixel_01::ColorType::Rgb8 => eikopixel::ColorType::Rgb8,
+        eikopixel_01::ColorType::Indexed8 => eikopixel::ColorType::Indexed8,
+        eikopixel_01::ColorType::Gray8 => eikopixel::ColorType::Gray8,
+        eikopixel_01::ColorType::GrayAlpha8 => eikopixel::ColorType::GrayAlpha8,
+    };
+    let color_space = match surface.color_space {
+        eikopixel_01::ColorSpace::Srgb => eikopixel::ColorSpace::Srgb,
+        eikopixel_01::ColorSpace::Unspecified => eikopixel::ColorSpace::Unspecified,
+    };
+    let palette = surface
+        .palette
+        .into_iter()
+        .map(|entry| eikopixel::PaletteEntry {
+            red: entry.red,
+            green: entry.green,
+            blue: entry.blue,
+            alpha: entry.alpha,
+        })
+        .collect();
+    eikopixel::Surface {
+        width: surface.width,
+        height: surface.height,
+        stride: surface.stride,
+        pixels: surface.pixels,
+        palette,
+        color_type,
+        color_space,
+        icc_profile: None,
+    }
+}
+
+/// Projects an `eikopixel` 0.2 surface into the 0.1 line used by the
+/// PNG/DIB/matrix projections and the tracing lane. The 8-bit RGB, RGBA,
+/// gray, gray+alpha and indexed layouts map directly; 16-bit layouts are
+/// reduced to their 8-bit high bytes (`bit_depth_reduced`) and CMYK is
+/// converted to RGB (`colorspace_converted`). Those conversion losses are
+/// merged into `loss`.
+fn surface_to_legacy(
+    surface: &eikopixel::Surface,
+    loss: &mut LossReport,
+) -> Result<eikopixel_01::Surface, LossReport> {
+    let legacy_color_space = match surface.color_space {
+        eikopixel::ColorSpace::Srgb => eikopixel_01::ColorSpace::Srgb,
+        eikopixel::ColorSpace::Gray
+        | eikopixel::ColorSpace::Cmyk
+        | eikopixel::ColorSpace::Unspecified => eikopixel_01::ColorSpace::Unspecified,
+    };
+    let palette: Vec<eikopixel_01::PaletteEntry> = surface
+        .palette
+        .iter()
+        .map(|entry| eikopixel_01::PaletteEntry {
+            red: entry.red,
+            green: entry.green,
+            blue: entry.blue,
+            alpha: entry.alpha,
+        })
+        .collect();
+    let mut color_space = legacy_color_space;
+    let (color_type, pixels) = match surface.color_type {
+        eikopixel::ColorType::Rgba8 => (
+            eikopixel_01::ColorType::Rgba8,
+            surface.rgba8_pixels().map_err(lift_codec_loss)?.to_vec(),
+        ),
+        eikopixel::ColorType::Rgb8 => (
+            eikopixel_01::ColorType::Rgb8,
+            surface.rgb8_pixels().map_err(lift_codec_loss)?.to_vec(),
+        ),
+        eikopixel::ColorType::Indexed8 => (
+            eikopixel_01::ColorType::Indexed8,
+            surface.indexed8_pixels().map_err(lift_codec_loss)?.to_vec(),
+        ),
+        eikopixel::ColorType::Gray8 => (
+            eikopixel_01::ColorType::Gray8,
+            surface.gray8_pixels().map_err(lift_codec_loss)?.to_vec(),
+        ),
+        eikopixel::ColorType::GrayAlpha8 => (
+            eikopixel_01::ColorType::GrayAlpha8,
+            surface
+                .gray_alpha8_pixels()
+                .map_err(lift_codec_loss)?
+                .to_vec(),
+        ),
+        eikopixel::ColorType::Rgba16 => {
+            let data = surface.rgba16_pixels().map_err(lift_codec_loss)?;
+            loss.push(
+                "bit_depth_reduced",
+                "16-bit surface channels were reduced to 8-bit for the target projection",
+            );
+            (eikopixel_01::ColorType::Rgba8, high_bytes(data))
+        }
+        eikopixel::ColorType::Rgb16 => {
+            let data = surface.rgb16_pixels().map_err(lift_codec_loss)?;
+            loss.push(
+                "bit_depth_reduced",
+                "16-bit surface channels were reduced to 8-bit for the target projection",
+            );
+            (eikopixel_01::ColorType::Rgb8, high_bytes(data))
+        }
+        eikopixel::ColorType::Gray16 => {
+            let data = surface.gray16_pixels().map_err(lift_codec_loss)?;
+            loss.push(
+                "bit_depth_reduced",
+                "16-bit surface channels were reduced to 8-bit for the target projection",
+            );
+            (eikopixel_01::ColorType::Gray8, high_bytes(data))
+        }
+        eikopixel::ColorType::GrayAlpha16 => {
+            let data = surface.gray_alpha16_pixels().map_err(lift_codec_loss)?;
+            loss.push(
+                "bit_depth_reduced",
+                "16-bit surface channels were reduced to 8-bit for the target projection",
+            );
+            (eikopixel_01::ColorType::GrayAlpha8, high_bytes(data))
+        }
+        eikopixel::ColorType::Cmyk8 => {
+            let data = surface.cmyk8_pixels().map_err(lift_codec_loss)?;
+            loss.push(
+                "colorspace_converted",
+                "CMYK surface was converted to RGB for the target projection",
+            );
+            color_space = eikopixel_01::ColorSpace::Srgb;
+            (eikopixel_01::ColorType::Rgb8, cmyk_to_rgb(data))
+        }
+    };
+    let bytes_per_pixel = match color_type {
+        eikopixel_01::ColorType::Rgba8 => 4,
+        eikopixel_01::ColorType::Rgb8 => 3,
+        eikopixel_01::ColorType::Indexed8 | eikopixel_01::ColorType::Gray8 => 1,
+        eikopixel_01::ColorType::GrayAlpha8 => 2,
+    };
+    let stride = surface.width as usize * bytes_per_pixel;
+    Ok(eikopixel_01::Surface {
+        width: surface.width,
+        height: surface.height,
+        stride,
+        pixels,
+        palette,
+        color_type,
+        color_space,
+    })
+}
+
+/// Keeps the high byte of each big-endian 16-bit channel sample.
+fn high_bytes(data: &[u8]) -> Vec<u8> {
+    data.chunks_exact(2).map(|sample| sample[0]).collect()
+}
+
+/// Converts tightly packed CMYK-8 pixels to RGB-8 with the same naive
+/// colour conversion the codec crates use.
+fn cmyk_to_rgb(data: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(data.len() / 4 * 3);
+    for pixel in data.chunks_exact(4) {
+        let key = u16::from(pixel[3]);
+        for channel in &pixel[..3] {
+            let value = u16::from(255 - channel) * (255 - key) / 255;
+            out.push(value as u8);
+        }
+    }
+    out
+}
+
+/// Expands a 0.1-line surface to a tightly packed RGBA-8 surface for targets
+/// whose surface projection expects RGBA-8 (`eikopixel-png`,
+/// `eikopixel-dib`, `eikomatrix_qr::from_surface`). An RGBA-8 surface passes
+/// through unchanged.
+fn legacy_rgba8(surface: eikopixel_01::Surface) -> Result<eikopixel_01::Surface, LossReport> {
+    if surface.color_type == eikopixel_01::ColorType::Rgba8 {
+        return Ok(surface);
+    }
+    let width = surface.width as usize;
+    let height = surface.height as usize;
+    let overflow = || LossReport::loss("surface-projection", "surface buffer size overflows");
+    let row_bytes = match surface.color_type {
+        eikopixel_01::ColorType::Rgba8 => unreachable!(),
+        eikopixel_01::ColorType::Rgb8 => width.checked_mul(3).ok_or_else(overflow)?,
+        eikopixel_01::ColorType::Gray8 | eikopixel_01::ColorType::Indexed8 => width,
+        eikopixel_01::ColorType::GrayAlpha8 => width.checked_mul(2).ok_or_else(overflow)?,
+    };
+    let required = surface.stride.checked_mul(height).ok_or_else(overflow)?;
+    if surface.stride < row_bytes || surface.pixels.len() < required {
+        return Err(LossReport::loss(
+            "surface-projection",
+            "surface buffer is smaller than its declared layout",
+        ));
+    }
+    let mut pixels = Vec::with_capacity(
+        width
+            .checked_mul(height)
+            .and_then(|pixels| pixels.checked_mul(4))
+            .ok_or_else(overflow)?,
+    );
+    for y in 0..height {
+        let row = &surface.pixels[y * surface.stride..y * surface.stride + row_bytes];
+        match surface.color_type {
+            eikopixel_01::ColorType::Rgba8 => unreachable!(),
+            eikopixel_01::ColorType::Rgb8 => {
+                for pixel in row.chunks_exact(3) {
+                    pixels.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
+                }
+            }
+            eikopixel_01::ColorType::Gray8 => {
+                for &value in row {
+                    pixels.extend_from_slice(&[value, value, value, 255]);
+                }
+            }
+            eikopixel_01::ColorType::GrayAlpha8 => {
+                for pixel in row.chunks_exact(2) {
+                    pixels.extend_from_slice(&[pixel[0], pixel[0], pixel[0], pixel[1]]);
+                }
+            }
+            eikopixel_01::ColorType::Indexed8 => {
+                for &index in row {
+                    let entry = surface.palette.get(usize::from(index)).ok_or_else(|| {
+                        LossReport::loss(
+                            "surface-projection",
+                            format!(
+                                "indexed surface references palette entry {index} but the palette has {} entries",
+                                surface.palette.len()
+                            ),
+                        )
+                    })?;
+                    pixels.extend_from_slice(&[entry.red, entry.green, entry.blue, entry.alpha]);
+                }
+            }
+        }
+    }
+    eikopixel_01::Surface::from_rgba8(surface.width, surface.height, pixels)
+        .map_err(lift_surface_loss)
+}
+
 /// Projects `surface` into `format` through the target format model's
-/// `FromSurface` impl and serializer.
+/// `FromSurface` impl / codec encoder and serializer. Encode losses (codec
+/// `LossReport`) and any surface-bridge losses compose into the returned
+/// report.
 fn surface_to(
     surface: &eikopixel::Surface,
     format: Format,
 ) -> Result<(Vec<u8>, LossReport), Error> {
     match format {
         Format::Png => {
+            let mut loss = LossReport::faithful();
+            let legacy =
+                surface_to_legacy(surface, &mut loss).map_err(|loss| Error::Projection { loss })?;
+            let rgba = legacy_rgba8(legacy).map_err(|loss| Error::Projection { loss })?;
             let png =
-                eikopixel_png::Png::from_surface(surface).map_err(|loss| Error::Projection {
+                eikopixel_png::Png::from_surface(&rgba).map_err(|loss| Error::Projection {
                     loss: lift_surface_loss(loss),
                 })?;
-            Ok((png.serialize(), LossReport::faithful()))
+            Ok((png.serialize(), loss))
         }
         Format::Dib => {
-            let image = eikopixel_dib::DibImage::from_surface(surface).map_err(|loss| {
-                Error::Projection {
+            let mut loss = LossReport::faithful();
+            let legacy =
+                surface_to_legacy(surface, &mut loss).map_err(|loss| Error::Projection { loss })?;
+            let rgba = legacy_rgba8(legacy).map_err(|loss| Error::Projection { loss })?;
+            let image =
+                eikopixel_dib::DibImage::from_surface(&rgba).map_err(|loss| Error::Projection {
                     loss: lift_surface_loss(loss),
-                }
-            })?;
-            Ok((
-                eikopixel_dib::serialize_image(&image),
-                LossReport::faithful(),
-            ))
+                })?;
+            Ok((eikopixel_dib::serialize_image(&image), loss))
         }
+        Format::Jpeg => encode_codec(
+            format,
+            eikopixel_jpeg::encode(surface, &eikopixel_jpeg::EncodeOptions::default())
+                .map_err(|error| error.to_string()),
+        ),
+        Format::Webp => encode_codec(
+            format,
+            eikopixel_webp::encode(surface, &eikopixel_webp::EncodeOptions::default())
+                .map_err(|error| error.to_string()),
+        ),
+        Format::Tiff => encode_codec(
+            format,
+            eikopixel_tiff::encode(surface, &eikopixel_tiff::EncodeOptions::default())
+                .map_err(|error| error.to_string()),
+        ),
+        Format::Gif => encode_codec(
+            format,
+            eikopixel_gif::encode(surface, &eikopixel_gif::EncodeOptions::default())
+                .map_err(|error| error.to_string()),
+        ),
+        Format::Bmp => encode_codec(
+            format,
+            eikopixel_bmp::encode(surface, &eikopixel_bmp::EncodeOptions::default())
+                .map_err(|error| error.to_string()),
+        ),
         Format::Svg
         | Format::Emf
         | Format::Cgm
@@ -843,6 +1245,17 @@ fn surface_to(
             to: format,
         }),
     }
+}
+
+/// Lifts a codec crate's encode result into the hub's bytes and loss report:
+/// encode failures answer [`Error::Serialize`] with the crate's message and
+/// encode losses compose into the returned report.
+fn encode_codec(
+    format: Format,
+    result: Result<(Vec<u8>, eikopixel::LossReport), String>,
+) -> Result<(Vec<u8>, LossReport), Error> {
+    let (bytes, report) = result.map_err(|detail| Error::Serialize { format, detail })?;
+    Ok((bytes, lift_codec_loss(report)))
 }
 
 // ---------------------------------------------------------------------------
@@ -901,9 +1314,18 @@ fn matrix_from(bytes: &[u8], format: Format, loss: &mut LossReport) -> Result<Qr
             let drawing = drawing_from(bytes, format, loss)?;
             QrMatrix::from_drawing(&drawing).map_err(|loss| Error::Projection { loss })
         }
-        Format::Png | Format::Dib => {
-            let surface = surface_from(bytes, format)?;
-            eikomatrix_qr::from_surface(&surface).map_err(|loss| Error::Projection {
+        Format::Png
+        | Format::Dib
+        | Format::Jpeg
+        | Format::Webp
+        | Format::Tiff
+        | Format::Gif
+        | Format::Bmp => {
+            let surface = surface_from(bytes, format, loss)?;
+            let legacy =
+                surface_to_legacy(&surface, loss).map_err(|loss| Error::Projection { loss })?;
+            let rgba = legacy_rgba8(legacy).map_err(|loss| Error::Projection { loss })?;
+            eikomatrix_qr::from_surface(&rgba).map_err(|loss| Error::Projection {
                 loss: lift_matrix_loss(loss),
             })
         }
@@ -923,10 +1345,17 @@ fn matrix_to(matrix: &QrMatrix, to: Format) -> Result<(Vec<u8>, LossReport), Err
             drawing_to(&drawing, to)
         }
         Format::Wmf => Err(Error::Unsupported { from: to, to }),
-        Format::Png | Format::Dib => {
+        Format::Png
+        | Format::Dib
+        | Format::Jpeg
+        | Format::Webp
+        | Format::Tiff
+        | Format::Gif
+        | Format::Bmp => {
             let surface = matrix.to_surface().map_err(|loss| Error::Projection {
                 loss: lift_surface_loss(loss),
             })?;
+            let surface = surface_from_legacy(surface);
             surface_to(&surface, to)
         }
     }
@@ -942,9 +1371,10 @@ fn lift_matrix_loss(loss: eikomatrix::LossReport) -> LossReport {
     report
 }
 
-/// Lifts an `eikopixel::LossReport` into the hub's [`LossReport`], one
+/// Lifts an `eikopixel` 0.1-line `LossReport` (the PNG/DIB format models and
+/// the `eikomatrix-qr` surface projection) into the hub's [`LossReport`], one
 /// `surface-projection` entry per recorded loss.
-fn lift_surface_loss(loss: eikopixel::LossReport) -> LossReport {
+fn lift_surface_loss(loss: eikopixel_01::LossReport) -> LossReport {
     let mut report = LossReport::faithful();
     for message in loss.into_losses() {
         report.push("surface-projection", message);
@@ -952,11 +1382,35 @@ fn lift_surface_loss(loss: eikopixel::LossReport) -> LossReport {
     report
 }
 
+/// Lifts an `eikopixel` 0.2 `LossReport` (the raster codec crates' decode and
+/// encode reports) into the hub's [`LossReport`]. Each codec entry is a
+/// `"code: detail"` string carrying one of the crate's stable loss codes; an
+/// entry without a code prefix is recorded as `codec-loss`.
+fn lift_codec_loss(loss: eikopixel::LossReport) -> LossReport {
+    let mut report = LossReport::faithful();
+    for message in loss.into_losses() {
+        match message.split_once(": ") {
+            Some((code, detail)) if is_loss_code(code) => report.push(code, detail),
+            _ => report.push("codec-loss", message),
+        }
+    }
+    report
+}
+
+/// Whether `code` is a codec loss-code token (lowercase ASCII and
+/// underscores, as the codec crates' `loss` modules declare).
+fn is_loss_code(code: &str) -> bool {
+    !code.is_empty()
+        && code
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte == b'_')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const FORMATS: [Format; 9] = [
+    const FORMATS: [Format; 14] = [
         Format::Svg,
         Format::Emf,
         Format::Cgm,
@@ -965,7 +1419,22 @@ mod tests {
         Format::Wmf,
         Format::Png,
         Format::Dib,
+        Format::Jpeg,
+        Format::Webp,
+        Format::Tiff,
+        Format::Gif,
+        Format::Bmp,
         Format::Qr,
+    ];
+
+    const RASTERS: [Format; 7] = [
+        Format::Png,
+        Format::Dib,
+        Format::Jpeg,
+        Format::Webp,
+        Format::Tiff,
+        Format::Gif,
+        Format::Bmp,
     ];
 
     #[test]
@@ -977,7 +1446,7 @@ mod tests {
 
     #[test]
     fn raster_to_vector_tracing_is_supported() {
-        for from in [Format::Png, Format::Dib] {
+        for from in RASTERS {
             for to in [
                 Format::Svg,
                 Format::Emf,
@@ -999,17 +1468,7 @@ mod tests {
             Format::Pdf,
             Format::Ps,
         ] {
-            for to in [
-                Format::Svg,
-                Format::Emf,
-                Format::Cgm,
-                Format::Pdf,
-                Format::Ps,
-                Format::Wmf,
-                Format::Png,
-                Format::Dib,
-                Format::Qr,
-            ] {
+            for to in FORMATS {
                 if from == to {
                     continue;
                 }
@@ -1032,41 +1491,31 @@ mod tests {
                 assert!(!supports(from, Format::Wmf), "{from} -> wmf");
             }
         }
-        for to in [
-            Format::Svg,
-            Format::Emf,
-            Format::Cgm,
-            Format::Pdf,
-            Format::Ps,
-            Format::Png,
-            Format::Dib,
-            Format::Qr,
-        ] {
+        for to in FORMATS {
+            if to == Format::Wmf {
+                continue;
+            }
             assert!(supports(Format::Wmf, to), "wmf -> {to}");
         }
     }
 
     #[test]
     fn raster_lane_covers_png_dib_and_qr() {
-        assert!(supports(Format::Png, Format::Dib));
-        assert!(supports(Format::Dib, Format::Png));
-        for from in [Format::Png, Format::Dib] {
-            assert!(supports(from, Format::Qr));
-            assert!(supports(Format::Qr, from));
+        for from in RASTERS {
+            for to in RASTERS {
+                assert_eq!(supports(from, to), from != to, "{from} -> {to}");
+            }
+            assert!(supports(from, Format::Qr), "{from} -> qr");
+            assert!(supports(Format::Qr, from), "qr -> {from}");
         }
     }
 
     #[test]
     fn qr_reaches_every_other_format_with_a_writer() {
-        for to in [
-            Format::Svg,
-            Format::Emf,
-            Format::Cgm,
-            Format::Pdf,
-            Format::Ps,
-            Format::Png,
-            Format::Dib,
-        ] {
+        for to in FORMATS {
+            if to == Format::Qr || to == Format::Wmf {
+                continue;
+            }
             assert!(supports(Format::Qr, to), "qr -> {to}");
             assert!(supports(to, Format::Qr), "{to} -> qr");
         }
@@ -1140,5 +1589,91 @@ mod tests {
                 ));
             }
         }
+    }
+
+    #[test]
+    fn codec_loss_reports_lift_their_loss_codes() {
+        let mut report = eikopixel::LossReport::new();
+        report.push("lossy_compression: JPEG is a lossy format (quality 85)");
+        report.push("alpha_dropped: the alpha channel was dropped");
+        report.push("free-form loss message");
+        let lifted = lift_codec_loss(report);
+        assert_eq!(lifted.entries().len(), 3);
+        assert_eq!(lifted.entries()[0].code, "lossy_compression");
+        assert_eq!(
+            lifted.entries()[0].detail,
+            "JPEG is a lossy format (quality 85)"
+        );
+        assert_eq!(lifted.entries()[1].code, "alpha_dropped");
+        assert_eq!(lifted.entries()[1].detail, "the alpha channel was dropped");
+        assert_eq!(lifted.entries()[2].code, "codec-loss");
+        assert_eq!(lifted.entries()[2].detail, "free-form loss message");
+    }
+
+    #[test]
+    fn cmyk_surfaces_convert_to_rgb_and_record_the_loss() {
+        let surface = eikopixel::Surface::from_cmyk8(1, 1, vec![0, 0, 0, 0]).expect("CMYK surface");
+        let mut loss = LossReport::faithful();
+        let legacy = surface_to_legacy(&surface, &mut loss).expect("surface projects");
+        assert_eq!(legacy.color_type, eikopixel_01::ColorType::Rgb8);
+        assert_eq!(legacy.color_space, eikopixel_01::ColorSpace::Srgb);
+        assert_eq!(legacy.pixels, vec![255, 255, 255]);
+        assert_eq!(loss.entries().len(), 1);
+        assert_eq!(loss.entries()[0].code, "colorspace_converted");
+    }
+
+    #[test]
+    fn sixteen_bit_surfaces_reduce_to_high_bytes() {
+        let surface =
+            eikopixel::Surface::from_rgb16(1, 1, vec![0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc])
+                .expect("RGB-16 surface");
+        let mut loss = LossReport::faithful();
+        let legacy = surface_to_legacy(&surface, &mut loss).expect("surface projects");
+        assert_eq!(legacy.color_type, eikopixel_01::ColorType::Rgb8);
+        assert_eq!(legacy.pixels, vec![0x12, 0x56, 0x9a]);
+        assert_eq!(loss.entries().len(), 1);
+        assert_eq!(loss.entries()[0].code, "bit_depth_reduced");
+    }
+
+    #[test]
+    fn legacy_indexed_surfaces_expand_to_rgba8() {
+        let legacy = eikopixel_01::Surface {
+            width: 2,
+            height: 1,
+            stride: 2,
+            pixels: vec![0, 1],
+            palette: vec![
+                eikopixel_01::PaletteEntry {
+                    red: 10,
+                    green: 20,
+                    blue: 30,
+                    alpha: 40,
+                },
+                eikopixel_01::PaletteEntry {
+                    red: 50,
+                    green: 60,
+                    blue: 70,
+                    alpha: 80,
+                },
+            ],
+            color_type: eikopixel_01::ColorType::Indexed8,
+            color_space: eikopixel_01::ColorSpace::Srgb,
+        };
+        let rgba = legacy_rgba8(legacy).expect("indexed surface expands");
+        assert_eq!(rgba.color_type, eikopixel_01::ColorType::Rgba8);
+        assert_eq!(
+            rgba.rgba8_pixels().expect("RGBA-8 pixels"),
+            &[10, 20, 30, 40, 50, 60, 70, 80]
+        );
+    }
+
+    #[test]
+    fn rgba8_surfaces_round_trip_across_the_bridge_faithfully() {
+        let modern = eikopixel::Surface::from_rgba8(2, 1, vec![1, 2, 3, 4, 5, 6, 7, 8])
+            .expect("RGBA-8 surface");
+        let mut loss = LossReport::faithful();
+        let legacy = surface_to_legacy(&modern, &mut loss).expect("surface projects");
+        assert!(loss.is_faithful(), "RGBA-8 bridge loss: {loss}");
+        assert_eq!(surface_from_legacy(legacy), modern);
     }
 }

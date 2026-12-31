@@ -24,6 +24,11 @@
     "ps",
     "png",
     "dib",
+    "jpeg",
+    "webp",
+    "tiff",
+    "gif",
+    "bmp",
     "qr",
     "graphics"
   ],

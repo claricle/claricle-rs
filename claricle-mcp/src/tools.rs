@@ -14,7 +14,7 @@ use serde_json::{json, Map, Value};
 
 /// The hub's formats in canonical order (the order [`claricle_formats`]
 /// answers in).
-pub const FORMATS: [Format; 9] = [
+pub const FORMATS: [Format; 14] = [
     Format::Svg,
     Format::Emf,
     Format::Cgm,
@@ -23,19 +23,24 @@ pub const FORMATS: [Format; 9] = [
     Format::Wmf,
     Format::Png,
     Format::Dib,
+    Format::Jpeg,
+    Format::Webp,
+    Format::Tiff,
+    Format::Gif,
+    Format::Bmp,
     Format::Qr,
 ];
 
 /// The hub's format names in canonical order: `["svg", "emf", "cgm", "pdf",
-/// "ps", "wmf", "png", "dib", "qr"]`.
+/// "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "qr"]`.
 #[must_use]
 pub fn format_names() -> Vec<&'static str> {
     FORMATS.iter().map(|format| format.name()).collect()
 }
 
 /// Resolves a format name (`svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`,
-/// `dib`, `qr`) to its hub [`Format`]. Matching ignores surrounding
-/// whitespace and case.
+/// `dib`, `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `qr`) to its hub [`Format`].
+/// Matching ignores surrounding whitespace and case.
 ///
 /// # Errors
 ///
@@ -106,7 +111,8 @@ pub fn definitions() -> Vec<Tool> {
         Tool {
             name: "claricle_formats",
             description:
-                "List the claricle hub's formats (svg, emf, cgm, pdf, ps, wmf, png, dib, qr) \
+                "List the claricle hub's formats (svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, \
+                          webp, tiff, gif, bmp, qr) \
                           and the supported conversion matrix: for each source format, which \
                           target formats the hub converts it to.",
             input_schema: json!({
@@ -124,11 +130,11 @@ pub fn definitions() -> Vec<Tool> {
                 "properties": {
                     "from": {
                         "type": "string",
-                        "description": "Source format name: svg, emf, cgm, pdf, ps, wmf, png, dib or qr (case-insensitive)."
+                        "description": "Source format name: svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, webp, tiff, gif, bmp or qr (case-insensitive)."
                     },
                     "to": {
                         "type": "string",
-                        "description": "Target format name: svg, emf, cgm, pdf, ps, wmf, png, dib or qr (case-insensitive)."
+                        "description": "Target format name: svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, webp, tiff, gif, bmp or qr (case-insensitive)."
                     }
                 },
                 "required": ["from", "to"],
@@ -150,11 +156,11 @@ pub fn definitions() -> Vec<Tool> {
                     },
                     "from": {
                         "type": "string",
-                        "description": "Source format name: svg, emf, cgm, pdf, ps, wmf, png, dib or qr (case-insensitive)."
+                        "description": "Source format name: svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, webp, tiff, gif, bmp or qr (case-insensitive)."
                     },
                     "to": {
                         "type": "string",
-                        "description": "Target format name: svg, emf, cgm, pdf, ps, wmf, png, dib or qr (case-insensitive)."
+                        "description": "Target format name: svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, webp, tiff, gif, bmp or qr (case-insensitive)."
                     }
                 },
                 "required": ["bytes_base64", "from", "to"],
@@ -179,7 +185,7 @@ pub fn definitions() -> Vec<Tool> {
                     },
                     "format": {
                         "type": "string",
-                        "description": "Format name: pdf, cgm, ps, svg, emf, wmf, png, dib or qr (case-insensitive)."
+                        "description": "Format name: pdf, cgm, ps, svg, emf, wmf, png, dib, jpeg, webp, tiff, gif, bmp or qr (case-insensitive)."
                     },
                     "profile": {
                         "type": "string",
@@ -533,17 +539,25 @@ mod tests {
     fn format_names_are_the_hub_formats() {
         assert_eq!(
             format_names(),
-            ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "qr"]
+            [
+                "svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff",
+                "gif", "bmp", "qr"
+            ]
         );
         assert_eq!(
             parse_format(" SVG ").expect("case-insensitive"),
             Format::Svg
         );
         assert_eq!(parse_format("WMF").expect("case-insensitive"), Format::Wmf);
-        let error = parse_format("bmp").expect_err("bmp is not a hub format");
+        assert_eq!(
+            parse_format("JPEG").expect("case-insensitive"),
+            Format::Jpeg
+        );
+        assert_eq!(parse_format("bmp").expect("case-insensitive"), Format::Bmp);
+        let error = parse_format("heic").expect_err("heic is not a hub format");
         assert_eq!(error.kind(), "invalid_format");
         assert_eq!(error.class_name(), "ArgumentError");
-        assert_eq!(error.to_json()["input"], "bmp");
+        assert_eq!(error.to_json()["input"], "heic");
     }
 
     #[test]
@@ -562,6 +576,15 @@ mod tests {
         assert_eq!(matrix["wmf"]["png"], true);
         assert_eq!(matrix["svg"]["wmf"], false);
         assert_eq!(matrix["qr"]["wmf"], false);
+        assert_eq!(matrix["png"]["jpeg"], true);
+        assert_eq!(matrix["jpeg"]["png"], true);
+        assert_eq!(matrix["svg"]["bmp"], true);
+        assert_eq!(matrix["webp"]["tiff"], true);
+        assert_eq!(matrix["gif"]["qr"], true);
+        assert_eq!(matrix["qr"]["jpeg"], true);
+        assert_eq!(matrix["jpeg"]["jpeg"], false);
+        assert_eq!(matrix["jpeg"]["wmf"], false);
+        assert_eq!(matrix["bmp"]["wmf"], false);
         let names: Vec<&str> = payload["formats"]
             .as_array()
             .expect("formats is an array")
@@ -599,6 +622,18 @@ mod tests {
             .find(|format| format["name"] == "qr")
             .expect("qr is listed");
         assert_eq!(qr["kind"], "matrix");
+        let jpeg = formats
+            .iter()
+            .find(|format| format["name"] == "jpeg")
+            .expect("jpeg is listed");
+        assert_eq!(jpeg["kind"], "raster");
+        assert_eq!(jpeg["conform_lens"], false);
+        let bmp = formats
+            .iter()
+            .find(|format| format["name"] == "bmp")
+            .expect("bmp is listed");
+        assert_eq!(bmp["kind"], "raster");
+        assert_eq!(bmp["conform_lens"], false);
     }
 
     #[test]

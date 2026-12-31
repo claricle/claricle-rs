@@ -12,7 +12,7 @@ use claricle::{Format, LossReport};
 use serde::Serialize;
 
 /// The hub's formats in canonical order (the order [`formats`] answers in).
-pub const FORMATS: [Format; 9] = [
+pub const FORMATS: [Format; 14] = [
     Format::Svg,
     Format::Emf,
     Format::Cgm,
@@ -21,19 +21,24 @@ pub const FORMATS: [Format; 9] = [
     Format::Wmf,
     Format::Png,
     Format::Dib,
+    Format::Jpeg,
+    Format::Webp,
+    Format::Tiff,
+    Format::Gif,
+    Format::Bmp,
     Format::Qr,
 ];
 
 /// The format names in canonical order: `["svg", "emf", "cgm", "pdf", "ps",
-/// "wmf", "png", "dib", "qr"]`.
+/// "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "qr"]`.
 #[must_use]
 pub fn formats() -> Vec<&'static str> {
     FORMATS.iter().map(|format| format.name()).collect()
 }
 
 /// Resolves a format name (`svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`,
-/// `dib`, `qr`) to its hub [`Format`]. Matching ignores surrounding
-/// whitespace and case.
+/// `dib`, `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `qr`) to its hub [`Format`].
+/// Matching ignores surrounding whitespace and case.
 ///
 /// # Errors
 ///
@@ -312,7 +317,10 @@ mod tests {
     fn formats_are_the_hub_formats_in_order() {
         assert_eq!(
             formats(),
-            ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "qr"]
+            [
+                "svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff",
+                "gif", "bmp", "qr"
+            ]
         );
     }
 
@@ -335,21 +343,33 @@ mod tests {
         // Raster -> vector tracing composes through the drawing model.
         assert_eq!(supports("png", "svg"), Ok(true));
         assert_eq!(supports("dib", "pdf"), Ok(true));
+        // The raster codecs join every raster/vector/matrix pair.
+        assert_eq!(supports("png", "jpeg"), Ok(true));
+        assert_eq!(supports("jpeg", "png"), Ok(true));
+        assert_eq!(supports("jpeg", "svg"), Ok(true));
+        assert_eq!(supports("svg", "bmp"), Ok(true));
+        assert_eq!(supports("webp", "tiff"), Ok(true));
+        assert_eq!(supports("gif", "qr"), Ok(true));
+        assert_eq!(supports("qr", "jpeg"), Ok(true));
+        assert_eq!(supports("jpeg", "jpeg"), Ok(false));
+        assert_eq!(supports("jpeg", "wmf"), Ok(false));
+        assert_eq!(supports("bmp", "wmf"), Ok(false));
         // Format names are matched case-insensitively.
         assert_eq!(supports("SVG", " PNG "), Ok(true));
         assert_eq!(supports("WMF", "svg"), Ok(true));
+        assert_eq!(supports(" JPEG ", "bmp"), Ok(true));
     }
 
     #[test]
     fn unknown_format_names_map_to_invalid_format() {
-        let error = supports("svg", "bmp").expect_err("bmp is not a hub format");
+        let error = supports("svg", "heic").expect_err("heic is not a hub format");
         assert_eq!(error.kind(), "invalid_format");
         assert_eq!(error.class_name(), "ArgumentError");
         let body = error.to_json();
         assert_eq!(body["class"], "ArgumentError");
         assert_eq!(body["kind"], "invalid_format");
-        assert_eq!(body["input"], "bmp");
-        assert!(body["message"].as_str().unwrap_or("").contains("bmp"));
+        assert_eq!(body["input"], "heic");
+        assert!(body["message"].as_str().unwrap_or("").contains("heic"));
     }
 
     #[test]
@@ -374,6 +394,44 @@ mod tests {
         assert_eq!(&output.bytes[..4], &[0x01, 0x00, 0x00, 0x00]);
         assert_eq!(&output.bytes[40..44], b" EMF");
         assert!(output.loss.faithful);
+    }
+
+    #[test]
+    fn convert_svg_to_new_raster_codecs_and_back() {
+        for (target, faithful) in [
+            ("jpeg", false),
+            ("webp", true),
+            ("tiff", true),
+            ("gif", true),
+            ("bmp", true),
+        ] {
+            let output = convert(SIMPLE_SVG.as_bytes(), "svg", target)
+                .unwrap_or_else(|error| panic!("svg -> {target}: {error}"));
+            assert!(
+                !output.bytes.is_empty(),
+                "svg -> {target} produced no bytes"
+            );
+            assert_eq!(
+                output.loss.faithful, faithful,
+                "svg -> {target} loss: {:?}",
+                output.loss
+            );
+            if !faithful {
+                assert!(output
+                    .loss
+                    .entries
+                    .iter()
+                    .any(|entry| entry.code == "lossy_compression"));
+            }
+            let png = convert(&output.bytes, target, "png")
+                .unwrap_or_else(|error| panic!("{target} -> png: {error}"));
+            assert!(png.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+            let svg = convert(&output.bytes, target, "svg")
+                .unwrap_or_else(|error| panic!("{target} -> svg: {error}"));
+            assert!(std::str::from_utf8(&svg.bytes)
+                .expect("SVG output is UTF-8")
+                .contains("<svg"));
+        }
     }
 
     #[test]

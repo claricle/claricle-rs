@@ -1,13 +1,24 @@
 //! The hub's conversion entry point: the vector matrix through the Eikogram
 //! Drawing Model (SVG, EMF, CGM, PDF, PS, and source-only WMF playback), the
-//! PNG <-> DIB raster lane through
-//! the `eikopixel` pixel surface, the raster -> vector tracing lane through
+//! raster lane through the `eikopixel` pixel surface (PNG, DIB, JPEG, WebP,
+//! TIFF, GIF, BMP), the raster -> vector tracing lane through
 //! `eikogram::tracing`, the QR lane through the `eikomatrix` matrix-symbol
 //! super-model, and the clear unsupported-pair errors.
 
 use claricle::{convert, supports, Error, Format, LossReport};
 use eikomatrix_qr::{encode, from_surface, PngOptions, QrMatrix};
-use eikopixel::ToSurface;
+use eikopixel_01::ToSurface;
+
+/// Every raster format the hub wires through the surface lane.
+const RASTERS: [Format; 7] = [
+    Format::Png,
+    Format::Dib,
+    Format::Jpeg,
+    Format::Webp,
+    Format::Tiff,
+    Format::Gif,
+    Format::Bmp,
+];
 
 const SIMPLE_SVG: &str = concat!(
     "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\">",
@@ -815,12 +826,12 @@ fn png_and_dib_round_trip_through_the_pixel_surface() {
 // The rasterization lane (vector -> PNG/DIB) through eikogram::raster.
 // ---------------------------------------------------------------------------
 
-fn surface_of_png(bytes: &[u8]) -> eikopixel::Surface {
+fn surface_of_png(bytes: &[u8]) -> eikopixel_01::Surface {
     let png = eikopixel_png::Png::decode(bytes).expect("PNG decodes");
     png.to_surface().expect("PNG yields a surface")
 }
 
-fn rgba_pixel(surface: &eikopixel::Surface, x: u32, y: u32) -> [u8; 4] {
+fn rgba_pixel(surface: &eikopixel_01::Surface, x: u32, y: u32) -> [u8; 4] {
     let pixels = surface.rgba8_pixels().expect("RGBA-8 surface");
     let index = y as usize * surface.stride + x as usize * 4;
     [
@@ -925,6 +936,234 @@ fn rect_png() -> Vec<u8> {
 fn rect_dib() -> Vec<u8> {
     let (width, height, rgba) = raster_rect_rgba();
     eikopixel_dib::encode_rgba_as_bgra_rgb32(width as i32, height as i32, &rgba)
+}
+
+/// The red-rectangle raster as an `eikopixel` 0.2 surface, the input the
+/// codec fixture encoders share.
+fn rect_surface() -> eikopixel::Surface {
+    let (width, height, rgba) = raster_rect_rgba();
+    eikopixel::Surface::from_rgba8(width, height, rgba).expect("rectangle surface")
+}
+
+/// The red-rectangle raster encoded through one of the five codec crates
+/// with its default encode options.
+fn rect_codec(format: Format) -> Vec<u8> {
+    let surface = rect_surface();
+    let bytes: Result<(Vec<u8>, eikopixel::LossReport), String> = match format {
+        Format::Jpeg => eikopixel_jpeg::encode(&surface, &eikopixel_jpeg::EncodeOptions::default())
+            .map_err(|error| error.to_string()),
+        Format::Webp => eikopixel_webp::encode(&surface, &eikopixel_webp::EncodeOptions::default())
+            .map_err(|error| error.to_string()),
+        Format::Tiff => eikopixel_tiff::encode(&surface, &eikopixel_tiff::EncodeOptions::default())
+            .map_err(|error| error.to_string()),
+        Format::Gif => eikopixel_gif::encode(&surface, &eikopixel_gif::EncodeOptions::default())
+            .map_err(|error| error.to_string()),
+        Format::Bmp => eikopixel_bmp::encode(&surface, &eikopixel_bmp::EncodeOptions::default())
+            .map_err(|error| error.to_string()),
+        other => panic!("{other} is not a raster codec format"),
+    };
+    let (bytes, _report) =
+        bytes.unwrap_or_else(|error| panic!("{format} fixture encodes: {error}"));
+    bytes
+}
+
+/// Decodes one of the five codec streams into its `eikopixel` 0.2 surface.
+fn decode_codec_surface(bytes: &[u8], format: Format) -> eikopixel::Surface {
+    let decoded: Result<(eikopixel::Surface, eikopixel::LossReport), String> = match format {
+        Format::Jpeg => eikopixel_jpeg::decode(bytes).map_err(|error| error.to_string()),
+        Format::Webp => eikopixel_webp::decode(bytes).map_err(|error| error.to_string()),
+        Format::Tiff => eikopixel_tiff::decode(bytes).map_err(|error| error.to_string()),
+        Format::Gif => eikopixel_gif::decode(bytes).map_err(|error| error.to_string()),
+        Format::Bmp => eikopixel_bmp::decode(bytes).map_err(|error| error.to_string()),
+        other => panic!("{other} is not a raster codec format"),
+    };
+    decoded
+        .unwrap_or_else(|error| panic!("{format} stream decodes: {error}"))
+        .0
+}
+
+/// The RGBA-8 pixel at `(x, y)` of a codec-decoded surface (RGB-8 surfaces
+/// get an opaque alpha channel).
+fn codec_pixel(surface: &eikopixel::Surface, x: u32, y: u32) -> [u8; 4] {
+    match surface.color_type {
+        eikopixel::ColorType::Rgba8 => surface.rgba8_at(x, y).expect("RGBA-8 pixel"),
+        eikopixel::ColorType::Rgb8 => {
+            let pixels = surface.rgb8_pixels().expect("RGB-8 pixels");
+            let index = y as usize * surface.stride + x as usize * 3;
+            [pixels[index], pixels[index + 1], pixels[index + 2], 255]
+        }
+        other => panic!("unexpected codec surface layout {other:?}"),
+    }
+}
+
+#[test]
+fn codec_rasters_decode_and_encode_through_the_pixel_surface() {
+    let png = rect_png();
+    for format in [
+        Format::Jpeg,
+        Format::Webp,
+        Format::Tiff,
+        Format::Gif,
+        Format::Bmp,
+    ] {
+        // PNG -> codec: JPEG is loud (lossy compression, dropped alpha,
+        // chroma subsampling); the lossless codecs are faithful.
+        let (bytes, report) = convert(&png, Format::Png, format)
+            .unwrap_or_else(|error| panic!("PNG -> {format}: {error}"));
+        assert!(!bytes.is_empty(), "PNG -> {format} produced no bytes");
+        if format == Format::Jpeg {
+            for code in ["alpha_dropped", "chroma_subsampling", "lossy_compression"] {
+                assert!(
+                    report.entries().iter().any(|entry| entry.code == code),
+                    "PNG -> JPEG must record {code}, got {report}"
+                );
+            }
+        } else {
+            assert!(report.is_faithful(), "PNG -> {format} report: {report}");
+        }
+        let surface = decode_codec_surface(&bytes, format);
+        assert_eq!((surface.width, surface.height), (8, 6), "{format} extent");
+        if format == Format::Jpeg {
+            // JPEG is lossy at quality 85 with 4:2:0 chroma subsampling on
+            // this small rectangle; the interior pixel keeps red dominance.
+            let red = codec_pixel(&surface, 2, 2);
+            assert!(
+                red[0] > 100 && red[0] > red[1] + 40 && red[0] > red[2] + 40,
+                "JPEG interior pixel is red-ish, got {red:?}"
+            );
+        } else {
+            assert_eq!(
+                codec_pixel(&surface, 1, 1),
+                [255, 0, 0, 255],
+                "{format} interior pixel"
+            );
+            assert_eq!(
+                codec_pixel(&surface, 0, 0),
+                [0, 0, 0, 0],
+                "{format} background pixel"
+            );
+        }
+
+        // codec -> PNG: the decode loss report composes into the conversion
+        // report (JPEG is lossy, the lossless codecs are faithful).
+        let (png_again, report) = convert(&bytes, format, Format::Png)
+            .unwrap_or_else(|error| panic!("{format} -> PNG: {error}"));
+        assert!(
+            png_again.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]),
+            "{format} -> PNG output signature"
+        );
+        if format == Format::Jpeg {
+            for code in ["chroma_subsampling", "lossy_compression"] {
+                assert!(
+                    report.entries().iter().any(|entry| entry.code == code),
+                    "{format} -> PNG must compose decode loss {code}, got {report}"
+                );
+            }
+        } else {
+            assert!(report.is_faithful(), "{format} -> PNG report: {report}");
+        }
+        let png_surface = surface_of_png(&png_again);
+        assert_eq!((png_surface.width, png_surface.height), (8, 6));
+        if format != Format::Jpeg {
+            assert_eq!(rgba_pixel(&png_surface, 1, 1), [255, 0, 0, 255]);
+            assert_eq!(rgba_pixel(&png_surface, 0, 0), [0, 0, 0, 0]);
+        }
+    }
+}
+
+#[test]
+fn vector_sources_rasterize_to_every_codec_target() {
+    for target in [
+        Format::Jpeg,
+        Format::Webp,
+        Format::Tiff,
+        Format::Gif,
+        Format::Bmp,
+    ] {
+        let (bytes, report) = convert(SIMPLE_SVG.as_bytes(), Format::Svg, target)
+            .unwrap_or_else(|error| panic!("SVG -> {target}: {error}"));
+        assert!(!bytes.is_empty(), "SVG -> {target} produced no bytes");
+        if target == Format::Jpeg {
+            assert!(
+                report
+                    .entries()
+                    .iter()
+                    .any(|entry| entry.code == "lossy_compression"),
+                "SVG -> JPEG must be loud, got {report}"
+            );
+        } else {
+            assert!(report.is_faithful(), "SVG -> {target} report: {report}");
+        }
+        let surface = decode_codec_surface(&bytes, target);
+        assert_eq!((surface.width, surface.height), (10, 10), "{target} extent");
+        if target == Format::Jpeg {
+            let red = codec_pixel(&surface, 2, 2);
+            assert!(
+                red[0] > 100 && red[0] > red[1] + 40 && red[0] > red[2] + 40,
+                "SVG -> JPEG interior pixel is red-ish, got {red:?}"
+            );
+        } else {
+            assert_eq!(
+                codec_pixel(&surface, 1, 1),
+                [255, 0, 0, 255],
+                "SVG -> {target} interior pixel"
+            );
+            assert_eq!(
+                codec_pixel(&surface, 0, 0),
+                [0, 0, 0, 0],
+                "SVG -> {target} background pixel"
+            );
+        }
+    }
+}
+
+#[test]
+fn new_raster_sources_trace_to_vector_targets() {
+    for format in [
+        Format::Jpeg,
+        Format::Webp,
+        Format::Tiff,
+        Format::Gif,
+        Format::Bmp,
+    ] {
+        let source = rect_codec(format);
+        for target in [
+            Format::Svg,
+            Format::Emf,
+            Format::Cgm,
+            Format::Pdf,
+            Format::Ps,
+        ] {
+            let (output, report) = convert(&source, format, target)
+                .unwrap_or_else(|error| panic!("{format} -> {target}: {error}"));
+            assert!(!output.is_empty(), "{format} -> {target} produced no bytes");
+            if format == Format::Jpeg {
+                for code in ["chroma_subsampling", "lossy_compression"] {
+                    assert!(
+                        report.entries().iter().any(|entry| entry.code == code),
+                        "{format} -> {target} must compose decode loss {code}, got {report}"
+                    );
+                }
+            } else {
+                assert!(
+                    report.is_faithful(),
+                    "{format} -> {target} report: {report}"
+                );
+            }
+        }
+        let (svg, report) = convert(&source, format, Format::Svg)
+            .unwrap_or_else(|error| panic!("{format} -> SVG: {error}"));
+        let svg = String::from_utf8(svg).expect("SVG output is UTF-8");
+        assert!(svg.contains("<svg"), "{format} -> SVG: {svg}");
+        assert!(
+            svg.contains("width=\"8.0000\"") && svg.contains("height=\"6.0000\""),
+            "{format} -> SVG extent: {svg}"
+        );
+        if format != Format::Jpeg {
+            assert!(report.is_faithful(), "{format} -> SVG report: {report}");
+            assert!(svg.contains("#FF0000"), "{format} -> SVG: {svg}");
+        }
+    }
 }
 
 #[test]
@@ -1065,7 +1304,7 @@ fn untraceable_and_undecodable_surfaces_answer_projection_errors() {
 
 #[test]
 fn raster_decode_failures_do_not_panic_on_tracing_pairs() {
-    for from in [Format::Png, Format::Dib] {
+    for from in RASTERS {
         let error = convert(b"", from, Format::Svg).expect_err("empty input does not decode");
         assert!(matches!(error, Error::Decode { format, .. } if format == from));
         let error = convert(b"\x00\x01\x02", from, Format::Pdf).expect_err("garbage input");
@@ -1082,7 +1321,7 @@ const TEXT_SVG: &str = concat!(
 
 #[test]
 fn rasterizing_a_drawing_with_text_is_loud() {
-    for target in [Format::Png, Format::Dib] {
+    for target in RASTERS {
         let error = convert(TEXT_SVG.as_bytes(), Format::Svg, target)
             .expect_err("text cannot be rasterized faithfully");
         loud_loss(error, "text");
@@ -1101,6 +1340,12 @@ fn same_format_pairs_answer_a_clear_error() {
         (Format::Ps, Format::Ps),
         (Format::Wmf, Format::Wmf),
         (Format::Png, Format::Png),
+        (Format::Dib, Format::Dib),
+        (Format::Jpeg, Format::Jpeg),
+        (Format::Webp, Format::Webp),
+        (Format::Tiff, Format::Tiff),
+        (Format::Gif, Format::Gif),
+        (Format::Bmp, Format::Bmp),
         (Format::Qr, Format::Qr),
     ] {
         let error = convert(b"", from, to).expect_err("unsupported pair");
@@ -1112,7 +1357,7 @@ fn same_format_pairs_answer_a_clear_error() {
     }
     // Raster -> vector tracing is wired: garbage bytes are a decode failure,
     // not an unsupported pair.
-    for from in [Format::Png, Format::Dib] {
+    for from in RASTERS {
         for to in [
             Format::Svg,
             Format::Emf,
@@ -1139,6 +1384,11 @@ fn format_names_are_stable() {
     assert_eq!(Format::Wmf.name(), "wmf");
     assert_eq!(Format::Png.name(), "png");
     assert_eq!(Format::Dib.name(), "dib");
+    assert_eq!(Format::Jpeg.name(), "jpeg");
+    assert_eq!(Format::Webp.name(), "webp");
+    assert_eq!(Format::Tiff.name(), "tiff");
+    assert_eq!(Format::Gif.name(), "gif");
+    assert_eq!(Format::Bmp.name(), "bmp");
     assert_eq!(Format::Qr.name(), "qr");
     assert!(Format::Cgm.is_vector());
     assert!(Format::Ps.is_vector());
@@ -1149,6 +1399,23 @@ fn format_names_are_stable() {
     assert!(!Format::Wmf.has_conform_lens());
     assert!(Format::Png.is_raster());
     assert!(Format::Dib.is_raster());
+    for format in [
+        Format::Jpeg,
+        Format::Webp,
+        Format::Tiff,
+        Format::Gif,
+        Format::Bmp,
+    ] {
+        assert!(format.is_raster(), "{format} is raster");
+        assert!(
+            format.has_surface_projection(),
+            "{format} has a surface projection"
+        );
+        assert!(format.has_writer(), "{format} has a writer");
+        assert!(!format.is_vector(), "{format} is not vector");
+        assert!(!format.is_matrix(), "{format} is not matrix");
+        assert!(!format.has_conform_lens(), "{format} has no conform lens");
+    }
     assert!(Format::Qr.is_matrix());
     assert!(!Format::Qr.is_vector());
     assert!(!Format::Qr.is_raster());
@@ -1249,6 +1516,26 @@ fn invalid_source_bytes_answer_a_decode_error() {
             ..
         }
     ));
+    for (from, to) in [
+        (Format::Jpeg, Format::Png),
+        (Format::Webp, Format::Png),
+        (Format::Tiff, Format::Png),
+        (Format::Gif, Format::Png),
+        (Format::Bmp, Format::Png),
+    ] {
+        let error =
+            convert(b"not a raster codec stream", from, to).expect_err("garbage codec input");
+        assert!(
+            matches!(error, Error::Decode { format, .. } if format == from),
+            "{from} -> {to}: {error:?}"
+        );
+        let error =
+            convert(b"not a raster codec stream", from, Format::Svg).expect_err("garbage trace");
+        assert!(
+            matches!(error, Error::Decode { format, .. } if format == from),
+            "{from} -> svg: {error:?}"
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1308,6 +1595,56 @@ fn qr_bytes_round_trip_through_png_and_dib() {
     let (qr_from_dib, report) = convert(&dib, Format::Dib, Format::Qr).expect("DIB -> QR succeeds");
     assert!(report.is_faithful(), "DIB -> QR report: {report}");
     assert_eq!(qr_from_dib, qr_bytes);
+}
+
+#[test]
+fn qr_bytes_round_trip_through_the_new_raster_codecs() {
+    let (_matrix, qr_bytes) = qr_fixture();
+
+    // The lossless codecs round-trip the symbol: QR -> codec -> QR re-emits
+    // the canonical QR bytes faithfully.
+    for format in [Format::Webp, Format::Tiff, Format::Gif, Format::Bmp] {
+        let (encoded, report) = convert(&qr_bytes, Format::Qr, format)
+            .unwrap_or_else(|error| panic!("QR -> {format}: {error}"));
+        assert!(report.is_faithful(), "QR -> {format} report: {report}");
+        let (back, report) = convert(&encoded, format, Format::Qr)
+            .unwrap_or_else(|error| panic!("{format} -> QR: {error}"));
+        assert!(report.is_faithful(), "{format} -> QR report: {report}");
+        assert_eq!(
+            back, qr_bytes,
+            "{format} -> QR re-emits the canonical QR bytes"
+        );
+    }
+
+    // JPEG is lossy: the encode is loud, and the lossy stream does not
+    // recover the module grid — the QR projection refuses it loudly.
+    let (jpeg, report) =
+        convert(&qr_bytes, Format::Qr, Format::Jpeg).expect("QR -> JPEG succeeds loudly");
+    for code in ["alpha_dropped", "chroma_subsampling", "lossy_compression"] {
+        assert!(
+            report.entries().iter().any(|entry| entry.code == code),
+            "QR -> JPEG must record {code}, got {report}"
+        );
+    }
+    let error = convert(&jpeg, Format::Jpeg, Format::Qr)
+        .expect_err("a lossy JPEG does not recover the QR module grid");
+    assert!(matches!(error, Error::Projection { .. }), "{error:?}");
+}
+
+#[test]
+fn new_raster_sources_refuse_the_qr_lane_loudly_for_non_symbols() {
+    for format in [
+        Format::Jpeg,
+        Format::Webp,
+        Format::Tiff,
+        Format::Gif,
+        Format::Bmp,
+    ] {
+        let source = rect_codec(format);
+        let error = convert(&source, format, Format::Qr)
+            .expect_err("a rectangle raster is not a QR matrix symbol");
+        loud_loss(error, "module-size");
+    }
 }
 
 #[test]
