@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- SVG conformance in the hub: Format::Svg now runs the eikogram-svg 0.2.3
+  SVG 2 Candidate Recommendation secure-static lens (default profile
+  svg_2_secure_static, alias svg-secure-static) returning diagnostics-v1
+  reports for script/animation/interaction processing features and external
+  references. MCP and wasm conform surfaces include the SVG profiles.
+
+### Added
+
 - The Rust hub SVG repair now mirrors the Ruby safe remediation allowlist:
   lucid_namespace_fix, inkscape_namespace_removal, remove_external_css,
   style_promotion, enable_background_removal and malformed viewBox repair
