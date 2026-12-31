@@ -276,8 +276,9 @@ mod tests {
         assert_eq!(supports("png", "dib"), Ok(true));
         // Same-format pairs are never conversions.
         assert_eq!(supports("svg", "svg"), Ok(false));
-        // Raster -> vector tracing has no projection yet.
-        assert_eq!(supports("png", "svg"), Ok(false));
+        // Raster -> vector tracing composes through the drawing model.
+        assert_eq!(supports("png", "svg"), Ok(true));
+        assert_eq!(supports("dib", "pdf"), Ok(true));
         // Format names are matched case-insensitively.
         assert_eq!(supports("SVG", " PNG "), Ok(true));
     }

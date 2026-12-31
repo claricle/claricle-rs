@@ -11,6 +11,7 @@
 //! eikogram-pdf -> eikogram                     (PDF projection)
 //! eikogram-ps -> eikogram                      (PostScript projection)
 //! eikogram -> eikogram::raster -> eikopixel    (vector -> PNG/DIB rasterization)
+//! eikopixel -> eikogram::tracing -> eikogram   (PNG/DIB -> vector tracing)
 //! eikopixel-png <-> eikopixel <-> eikopixel-dib (PNG <-> DIB raster lane)
 //! eikomatrix-qr -> eikomatrix -> eikogram / eikopixel (QR lane)
 //! ```
@@ -29,7 +30,8 @@
 //!
 //! The vector lane composes every implemented pair through the Eikogram
 //! Drawing Model ([`ToDrawing`] / [`FromDrawing`]); the raster lane composes
-//! through the `eikopixel` pixel surface (`ToSurface` / `FromSurface`); the
+//! through the `eikopixel` pixel surface (`ToSurface` / `FromSurface`) and
+//! the `eikogram` tracing projection (`eikogram::tracing::trace`); the
 //! matrix lane composes through the `eikomatrix` matrix-symbol super-model
 //! (`ToMatrix` / `FromMatrix`) and the QR projections onto the drawing and
 //! surface super-models.
@@ -41,8 +43,8 @@
 //! | `cgm`     | YES   | YES   | —     | YES   | YES  | YES   | YES   | YES  |
 //! | `pdf`     | YES   | YES   | YES   | —     | YES  | YES   | YES   | YES  |
 //! | `ps`      | YES   | YES   | YES   | YES   | —    | YES   | YES   | YES  |
-//! | `png`     | —     | —     | —     | —     | —    | —     | YES   | YES  |
-//! | `dib`     | —     | —     | —     | —     | —    | YES   | —     | YES  |
+//! | `png`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES  |
+//! | `dib`     | YES   | YES   | YES   | YES   | YES  | YES   | —     | YES  |
 //! | `qr`      | YES   | YES   | YES   | YES   | YES  | YES   | YES   | —    |
 //!
 //! * **Vector (`Svg`, `Emf`, `Cgm`, `Pdf`, `Ps`)** — every ordered pair
@@ -58,8 +60,14 @@
 //!   Vector -> raster composes `source -> Drawing -> Surface -> target`
 //!   through the `eikogram` rasterization lane (`eikogram::raster::rasterize`,
 //!   the `raster` feature) at scale 1.0 with a transparent background; it is
-//!   faithful or loud like every other pair. The reverse, raster -> vector
-//!   tracing, has no projection yet and answers [`Error::Unsupported`].
+//!   faithful or loud like every other pair. Raster -> vector composes
+//!   `source -> Surface -> Drawing -> target`: the `eikopixel` surface is
+//!   traced through the `eikogram` tracing lane (`eikogram::tracing::trace`,
+//!   the `tracing` feature) with the default [`eikogram::TracingOptions`] —
+//!   exact colours, exact pixel-boundary polygons, transparent pixels as
+//!   background — and the resulting drawing is projected into the vector
+//!   target through the vector lane's `FromDrawing` projection. The tracing
+//!   loss report composes ahead of the target projection's losses.
 //! * **Matrix (`Qr`)** — the QR lane composes through the `eikomatrix`
 //!   matrix-symbol super-model: `eikomatrix-qr` 0.1.1 projects a `QrMatrix`
 //!   to and from `eikomatrix::Matrix` (`ToMatrix` / `FromMatrix`), to and
@@ -114,7 +122,15 @@
 //! * every vector -> raster pair — content the rasterizer does not model
 //!   (text runs, embedded images, pattern and hatch fills, `clip-from-path`)
 //!   answers the rasterizer's loss code (`text`, `image`, `pattern-fill`,
-//!   `hatch-fill`, `clip-from-path`).
+//!   `hatch-fill`, `clip-from-path`);
+//! * every raster -> vector pair — the tracer records what the pixel grid
+//!   cannot represent: partial-alpha pixels (`partial-alpha`), more distinct
+//!   colours than the colour-band threshold (`color-bands`), dropped small
+//!   regions (`small-region`), exhausted contour or vertex budgets
+//!   (`polygon-limit`, `vertex-limit`), and a non-sRGB colour space
+//!   (`color-space`). A surface the tracer refuses to trace (zero extent,
+//!   oversized, malformed, or invalid options) answers [`Error::Projection`]
+//!   with the tracing error's code and detail.
 
 use std::borrow::Cow;
 use std::fmt;
@@ -245,11 +261,6 @@ impl fmt::Display for Error {
             Error::Unsupported { from, to } => {
                 let reason = if from == to {
                     "source and target are the same format"
-                } else if from.has_surface_projection() && to.has_drawing_projection() {
-                    "raster -> vector tracing has no projection yet (the raster lane \
-                     covers vector -> png/dib through the eikogram rasterizer and \
-                     png <-> dib through eikopixel, and the matrix lane covers qr \
-                     through eikomatrix)"
                 } else {
                     "no projection connects this pair yet"
                 };
@@ -315,6 +326,13 @@ pub fn convert(bytes: &[u8], from: Format, to: Format) -> Result<(Vec<u8>, LossR
         loss.merge(target_loss);
         return Ok((output, loss));
     }
+    if from.has_surface_projection() && to.has_drawing_projection() {
+        let mut loss = LossReport::faithful();
+        let drawing = traced_drawing_from(bytes, from, &mut loss)?;
+        let (output, target_loss) = drawing_to(&drawing, to)?;
+        loss.merge(target_loss);
+        return Ok((output, loss));
+    }
     if from.has_surface_projection() && to.has_surface_projection() {
         let surface = surface_from(bytes, from)?;
         return surface_to(&surface, to);
@@ -328,11 +346,11 @@ pub fn convert(bytes: &[u8], from: Format, to: Format) -> Result<(Vec<u8>, LossR
 /// Whether [`convert`] implements the `from -> to` pair.
 ///
 /// Mirrors [`convert`]'s own dispatch: the same-format pair is never a
-/// conversion, every drawing -> drawing, surface -> surface and
-/// drawing -> surface pair composes, and every pair with one matrix side
-/// goes through the matrix lane when both sides have a projection. The
-/// capability query lets a caller (the FFI's matrix listing) advertise
-/// exactly the pairs `convert` will run.
+/// conversion, every drawing -> drawing, surface -> surface, drawing ->
+/// surface and surface -> drawing pair composes, and every pair with one
+/// matrix side goes through the matrix lane when both sides have a
+/// projection. The capability query lets a caller (the FFI's matrix listing)
+/// advertise exactly the pairs `convert` will run.
 #[must_use]
 pub fn supports(from: Format, to: Format) -> bool {
     if from == to {
@@ -345,6 +363,9 @@ pub fn supports(from: Format, to: Format) -> bool {
         return true;
     }
     if from.has_drawing_projection() && to.has_surface_projection() {
+        return true;
+    }
+    if from.has_surface_projection() && to.has_drawing_projection() {
         return true;
     }
     if from.has_matrix_projection() || to.has_matrix_projection() {
@@ -427,6 +448,39 @@ fn vector_to_raster(drawing: &Drawing, to: Format) -> Result<(Vec<u8>, LossRepor
     let surface = eikogram::raster::rasterize(drawing, &options)
         .map_err(|loss| Error::Projection { loss })?;
     surface_to(&surface, to)
+}
+
+// ---------------------------------------------------------------------------
+// The tracing lane: bytes -> Surface -> Drawing -> bytes.
+// ---------------------------------------------------------------------------
+
+/// Decodes `bytes` as a raster `format` through the raster lane's
+/// `ToSurface` projection and traces the pixel surface into an Eikogram
+/// Drawing through `eikogram::tracing::trace` with the default
+/// [`eikogram::TracingOptions`]. The tracing loss report is merged into
+/// `loss`; decode failures answer [`Error::Decode`], surface-projection
+/// refusals and tracing errors answer [`Error::Projection`] carrying their
+/// loss entries.
+fn traced_drawing_from(
+    bytes: &[u8],
+    format: Format,
+    loss: &mut LossReport,
+) -> Result<Drawing, Error> {
+    let surface = surface_from(bytes, format)?;
+    let traced = eikogram::trace(&surface, &eikogram::TracingOptions::default());
+    let (drawing, tracing_loss) = traced.map_err(|error| Error::Projection {
+        loss: lift_tracing_error(error),
+    })?;
+    loss.merge(tracing_loss);
+    Ok(drawing)
+}
+
+/// Lifts an `eikogram::TracingError` into the hub's [`LossReport`], one
+/// entry carrying the tracing error's stable code and detail.
+fn lift_tracing_error(error: eikogram::TracingError) -> LossReport {
+    let mut report = LossReport::faithful();
+    report.push(error.code, error.detail);
+    report
 }
 
 // ---------------------------------------------------------------------------
@@ -824,7 +878,7 @@ mod tests {
     }
 
     #[test]
-    fn raster_to_vector_tracing_is_unsupported() {
+    fn raster_to_vector_tracing_is_supported() {
         for from in [Format::Png, Format::Dib] {
             for to in [
                 Format::Svg,
@@ -833,7 +887,7 @@ mod tests {
                 Format::Pdf,
                 Format::Ps,
             ] {
-                assert!(!supports(from, to), "{from} -> {to}");
+                assert!(supports(from, to), "{from} -> {to}");
             }
         }
     }
@@ -889,6 +943,23 @@ mod tests {
             assert!(supports(Format::Qr, to), "qr -> {to}");
             assert!(supports(to, Format::Qr), "{to} -> qr");
         }
+    }
+
+    #[test]
+    fn tracing_errors_lift_into_projection_loss_reports() {
+        let error = eikogram::TracingError {
+            code: "surface-too-large".to_string(),
+            detail: "surface has 17 pixels, above max_pixels 16".to_string(),
+        };
+        let loss = lift_tracing_error(error);
+        assert_eq!(loss.entries().len(), 1);
+        assert_eq!(loss.entries()[0].code, "surface-too-large");
+        assert_eq!(
+            loss.entries()[0].detail,
+            "surface has 17 pixels, above max_pixels 16"
+        );
+        let display = Error::Projection { loss }.to_string();
+        assert!(display.contains("surface-too-large"), "{display}");
     }
 
     #[test]

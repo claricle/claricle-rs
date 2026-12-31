@@ -49,8 +49,8 @@ is the same wire model the Ruby lens gems return (`claricle/lens_core`).
 | `cgm`     | YES   | YES   | —     | YES   | YES  | YES   | YES   | YES  |
 | `pdf`     | YES   | YES   | YES   | —     | YES  | YES   | YES   | YES  |
 | `ps`      | YES   | YES   | YES   | YES   | —    | YES   | YES   | YES  |
-| `png`     | —     | —     | —     | —     | —    | —     | YES   | YES  |
-| `dib`     | —     | —     | —     | —     | —    | YES   | —     | YES  |
+| `png`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES  |
+| `dib`     | YES   | YES   | YES   | YES   | YES  | YES   | —     | YES  |
 | `qr`      | YES   | YES   | YES   | YES   | YES  | YES   | YES   | —    |
 
 `YES` marks a pair wired in the hub. `—` answers `Error::Unsupported`.
@@ -75,13 +75,20 @@ published `eikopixel-png` 0.2.0 and `eikopixel-dib` 0.1.0 format models
 (`ToSurface` / `FromSurface`).
 
 Every vector source (`svg`, `emf`, `cgm`, `pdf`, `ps`) -> `png` / `dib` composes
-`source -> Drawing -> Surface -> target` through the `eikogram` 0.1.3
+`source -> Drawing -> Surface -> target` through the `eikogram` 0.1.4
 rasterization lane (`eikogram::raster::rasterize`, the `raster` feature) at
 scale 1.0 with a transparent background: the `eikogram-svg`/`eikogram-emf`/
 `eikogram-cgm`/`eikogram-pdf`/`eikogram-ps` drawing projection, then the
 rasterizer, then the `eikopixel-png` / `eikopixel-dib` surface projection.
-Raster -> vector (tracing) has no projection yet and answers
-`Error::Unsupported`.
+
+Every raster source (`png`, `dib`) -> vector target (`svg`, `emf`, `cgm`,
+`pdf`, `ps`) composes `source -> Surface -> Drawing -> target` through the
+`eikogram` 0.1.4 tracing lane (`eikogram::tracing::trace`, the `tracing`
+feature) with the default `TracingOptions` (exact colours, exact
+pixel-boundary polygons, transparent pixels as background): the
+`eikopixel-png` / `eikopixel-dib` surface projection, then the tracer, then
+the vector target's `FromDrawing` projection. The tracing loss report
+composes ahead of the target projection's losses.
 
 ### Matrix lane (`qr`)
 
@@ -142,7 +149,14 @@ Some common sources of projection loss are:
 * every vector -> raster pair — content the rasterizer does not model (text
   runs, embedded images, pattern and hatch fills, `clip-from-path`) answers
   the rasterizer's loss code (`text`, `image`, `pattern-fill`, `hatch-fill`,
-  `clip-from-path`).
+  `clip-from-path`);
+* every raster -> vector pair — the tracer reports what the pixel grid cannot
+  represent: partial-alpha pixels (`partial-alpha`), more distinct colours
+  than the colour-band threshold (`color-bands`), dropped small regions
+  (`small-region`), exhausted contour or vertex budgets (`polygon-limit`,
+  `vertex-limit`), and a non-sRGB colour space (`color-space`). A surface the
+  tracer refuses (zero extent, oversized, malformed) answers
+  `Error::Projection` with the tracing error's code and detail.
 
 ## WebAssembly bindings
 

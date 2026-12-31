@@ -15,7 +15,7 @@ formats();
 // ["svg", "emf", "cgm", "pdf", "ps", "png", "dib", "qr"]
 
 supports("svg", "png");        // true
-supports("png", "svg");        // false (raster -> vector tracing is not wired)
+supports("png", "svg");        // true (raster -> vector tracing through the drawing model)
 supports("svg", "svg");        // false (same format)
 
 const { bytes, loss } = convert(inputBytes, "svg", "png");

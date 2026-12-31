@@ -116,7 +116,7 @@ pub fn definitions() -> Vec<Tool> {
         Tool {
             name: "claricle_supports",
             description: "Report whether the claricle hub supports converting from one format to \
-                          another. Same-format pairs and raster-to-vector tracing answer false.",
+                          another. Same-format pairs answer false.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -551,7 +551,8 @@ mod tests {
         assert_eq!(matrix["png"]["dib"], true);
         assert_eq!(matrix["qr"]["svg"], true);
         assert_eq!(matrix["svg"]["svg"], false);
-        assert_eq!(matrix["png"]["svg"], false);
+        assert_eq!(matrix["png"]["svg"], true);
+        assert_eq!(matrix["dib"]["pdf"], true);
         let names: Vec<&str> = payload["formats"]
             .as_array()
             .expect("formats is an array")
