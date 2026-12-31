@@ -1,0 +1,34 @@
+[package]
+name = "claricle-wasm"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-2-Clause"
+repository = "https://github.com/claricle/claricle-rs"
+description = "WebAssembly (wasm-bindgen) bindings for the claricle hub: convert, supports, formats and conform"
+readme = "README.md"
+keywords = ["wasm", "webassembly", "conversion", "svg", "graphics"]
+categories = ["api-bindings", "multimedia::images"]
+# Shipped as a wasm-bindgen package, not as a crates.io crate.
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+claricle = { path = ".." }
+js-sys = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wasm-bindgen = "0.2"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# eikogram-pdf pulls getrandom 0.3; on wasm32-unknown-unknown it requires
+# the opt-in `wasm_js` backend, enabled by this feature together with the
+# `--cfg getrandom_backend="wasm_js"` rustflag in the repo's
+# .cargo/config.toml.
+getrandom = { version = "0.3", features = ["wasm_js"] }
+
+[dev-dependencies]
+# The conform tests mint a small PDF with the eikogram-pdf writer (the same
+# fixture style as claricle's tests/conform.rs).
+eikogram-pdf = "0.1.2"

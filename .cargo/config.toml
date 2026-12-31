@@ -1,0 +1,6 @@
+# wasm32-unknown-unknown build settings for claricle-wasm.
+[target.wasm32-unknown-unknown]
+# getrandom 0.3 (pulled in by eikogram-pdf) has no default backend on
+# wasm32-unknown-unknown. The `wasm_js` backend is opted in with this cfg
+# flag and the `wasm_js` feature enabled in claricle-wasm/Cargo.toml.
+rustflags = ['--cfg', 'getrandom_backend="wasm_js"']

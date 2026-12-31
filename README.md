@@ -143,3 +143,16 @@ Some common sources of projection loss are:
   runs, embedded images, pattern and hatch fills, `clip-from-path`) answers
   the rasterizer's loss code (`text`, `image`, `pattern-fill`, `hatch-fill`,
   `clip-from-path`).
+
+## WebAssembly bindings
+
+`claricle-wasm/` is the wasm-bindgen binding crate over the hub: `convert`
+(converted bytes + loss report), `supports`, `formats` and `conform`
+(diagnostics-v1 report), with structured JS error mapping. Its pure-Rust
+surface (`claricle-wasm/src/api.rs`) is unit-tested natively; see
+`claricle-wasm/README.md` for the JavaScript surface.
+
+```sh
+cargo test -p claricle-wasm
+cargo build -p claricle-wasm --target wasm32-unknown-unknown
+```

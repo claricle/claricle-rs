@@ -1,0 +1,111 @@
+//! wasm-bindgen exports for JavaScript.
+//!
+//! Every export is a thin conversion around [`crate::api`]: the pure-Rust
+//! logic is unit-tested natively in that module, and these wrappers map its
+//! results to plain JS values and its failures to JS `Error`s with
+//! structured properties.
+
+use wasm_bindgen::prelude::*;
+
+use crate::api::{self, ConvertOutput, WasmError};
+
+/// Sets a property on a JS object. The objects created here are never
+/// frozen, so setting a property cannot fail in practice.
+fn set(object: &js_sys::Object, key: &str, value: &JsValue) -> Result<(), JsValue> {
+    js_sys::Reflect::set(object, &JsValue::from_str(key), value).map(|_| ())
+}
+
+/// Converts a loss view to the JS object `{ faithful, entries }` through its
+/// JSON serialization.
+fn loss_to_js(loss: &api::LossView) -> Result<JsValue, JsValue> {
+    let json = serde_json::to_string(loss)
+        .map_err(|error| JsValue::from(js_sys::Error::new(&error.to_string())))?;
+    js_sys::JSON::parse(&json)
+}
+
+/// Maps a [`WasmError`] to a JS `Error` whose `name` is the error class and
+/// whose `kind` plus the variant's fields (`from`, `to`, `format`, `detail`,
+/// `loss`, `profile`, `input`, `class`) are own properties.
+fn error_to_js(error: WasmError) -> JsValue {
+    let js_error = js_sys::Error::new(&error.to_string());
+    let target: &JsValue = js_error.as_ref();
+    let _ = js_sys::Reflect::set(
+        target,
+        &JsValue::from_str("name"),
+        &JsValue::from_str(error.class_name()),
+    );
+    if let serde_json::Value::Object(body) = error.to_json() {
+        for (key, value) in body {
+            if key == "message" {
+                continue;
+            }
+            if let Ok(json) = serde_json::to_string(&value) {
+                if let Ok(js_value) = js_sys::JSON::parse(&json) {
+                    let _ = js_sys::Reflect::set(target, &JsValue::from_str(&key), &js_value);
+                }
+            }
+        }
+    }
+    js_error.into()
+}
+
+/// The JS object for a successful conversion: `{ bytes: Uint8Array, loss:
+/// { faithful, entries: [{ code, detail }] } }`.
+fn convert_output_to_js(output: ConvertOutput) -> Result<JsValue, JsValue> {
+    let object = js_sys::Object::new();
+    let bytes = js_sys::Uint8Array::from(output.bytes.as_slice());
+    set(&object, "bytes", &bytes.into())?;
+    set(&object, "loss", &loss_to_js(&output.loss)?)?;
+    Ok(object.into())
+}
+
+/// Converts `bytes` from format `from` to format `to`.
+///
+/// Returns `{ bytes: Uint8Array, loss: { faithful: boolean, entries: [{ code,
+/// detail }] } }`. Throws a JS `Error` on failure (`err.kind`: `unsupported`,
+/// `decode`, `projection`, `serialize`, `invalid_format`; `err.name` is the
+/// matching class, e.g. `UnsupportedConversion`, `DecodeError`,
+/// `ProjectionError`).
+#[wasm_bindgen]
+pub fn convert(bytes: &[u8], from: &str, to: &str) -> Result<JsValue, JsValue> {
+    api::convert(bytes, from, to)
+        .map_err(error_to_js)
+        .and_then(convert_output_to_js)
+}
+
+/// Whether the hub converts format `from` to format `to`.
+///
+/// Throws a JS `Error` when either format name is unknown (`err.kind` =
+/// `invalid_format`).
+///
+/// # Errors
+///
+/// Throws a JS `Error` for an unknown format name.
+#[wasm_bindgen]
+pub fn supports(from: &str, to: &str) -> Result<bool, JsValue> {
+    api::supports(from, to).map_err(error_to_js)
+}
+
+/// The hub's format names in canonical order:
+/// `["svg", "emf", "cgm", "pdf", "ps", "png", "dib", "qr"]`.
+#[wasm_bindgen]
+pub fn formats() -> Vec<String> {
+    api::formats().into_iter().map(str::to_string).collect()
+}
+
+/// Runs the conformance lens for format `format` (`profile` optional; the
+/// lens's default profile when omitted/undefined) and returns the
+/// diagnostics-v1 report as a JS object.
+///
+/// Throws a JS `Error` on failure (`err.kind`: `no_conform_lens`,
+/// `unknown_profile`, `decode`, `invalid_format`; `err.name` is the matching
+/// class, e.g. `NoConformLens`, `UnknownProfile`, `DecodeError`).
+///
+/// # Errors
+///
+/// Throws a JS `Error` for an unknown format/profile or unparseable input.
+#[wasm_bindgen]
+pub fn conform(bytes: &[u8], format: &str, profile: Option<String>) -> Result<JsValue, JsValue> {
+    let report = api::conform(bytes, format, profile.as_deref()).map_err(error_to_js)?;
+    js_sys::JSON::parse(&report.to_json())
+}
