@@ -14,27 +14,28 @@ use serde_json::{json, Map, Value};
 
 /// The hub's formats in canonical order (the order [`claricle_formats`]
 /// answers in).
-pub const FORMATS: [Format; 8] = [
+pub const FORMATS: [Format; 9] = [
     Format::Svg,
     Format::Emf,
     Format::Cgm,
     Format::Pdf,
     Format::Ps,
+    Format::Wmf,
     Format::Png,
     Format::Dib,
     Format::Qr,
 ];
 
 /// The hub's format names in canonical order: `["svg", "emf", "cgm", "pdf",
-/// "ps", "png", "dib", "qr"]`.
+/// "ps", "wmf", "png", "dib", "qr"]`.
 #[must_use]
 pub fn format_names() -> Vec<&'static str> {
     FORMATS.iter().map(|format| format.name()).collect()
 }
 
-/// Resolves a format name (`svg`, `emf`, `cgm`, `pdf`, `ps`, `png`, `dib`,
-/// `qr`) to its hub [`Format`]. Matching ignores surrounding whitespace and
-/// case.
+/// Resolves a format name (`svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`,
+/// `dib`, `qr`) to its hub [`Format`]. Matching ignores surrounding
+/// whitespace and case.
 ///
 /// # Errors
 ///
@@ -104,7 +105,8 @@ pub fn definitions() -> Vec<Tool> {
     vec![
         Tool {
             name: "claricle_formats",
-            description: "List the claricle hub's formats (svg, emf, cgm, pdf, ps, png, dib, qr) \
+            description:
+                "List the claricle hub's formats (svg, emf, cgm, pdf, ps, wmf, png, dib, qr) \
                           and the supported conversion matrix: for each source format, which \
                           target formats the hub converts it to.",
             input_schema: json!({
@@ -122,11 +124,11 @@ pub fn definitions() -> Vec<Tool> {
                 "properties": {
                     "from": {
                         "type": "string",
-                        "description": "Source format name: svg, emf, cgm, pdf, ps, png, dib or qr (case-insensitive)."
+                        "description": "Source format name: svg, emf, cgm, pdf, ps, wmf, png, dib or qr (case-insensitive)."
                     },
                     "to": {
                         "type": "string",
-                        "description": "Target format name: svg, emf, cgm, pdf, ps, png, dib or qr (case-insensitive)."
+                        "description": "Target format name: svg, emf, cgm, pdf, ps, wmf, png, dib or qr (case-insensitive)."
                     }
                 },
                 "required": ["from", "to"],
@@ -148,11 +150,11 @@ pub fn definitions() -> Vec<Tool> {
                     },
                     "from": {
                         "type": "string",
-                        "description": "Source format name: svg, emf, cgm, pdf, ps, png, dib or qr (case-insensitive)."
+                        "description": "Source format name: svg, emf, cgm, pdf, ps, wmf, png, dib or qr (case-insensitive)."
                     },
                     "to": {
                         "type": "string",
-                        "description": "Target format name: svg, emf, cgm, pdf, ps, png, dib or qr (case-insensitive)."
+                        "description": "Target format name: svg, emf, cgm, pdf, ps, wmf, png, dib or qr (case-insensitive)."
                     }
                 },
                 "required": ["bytes_base64", "from", "to"],
@@ -164,8 +166,10 @@ pub fn definitions() -> Vec<Tool> {
             description:
                 "Run the Rust conformance lens for a format and return the diagnostics-v1 \
                           report. Formats with a lens: pdf (profiles pdfa4, pdfua2, wtpdf; default \
-                          structural) and cgm (profile webcgm21). Other formats answer a \
-                          no_conform_lens error, never a fake pass.",
+                          structural), cgm (profile webcgm21) and ps (profiles postscript-level-1, \
+                          postscript-level-2, postscript-level-3; default from the source's \
+                          %%LanguageLevel). Other formats answer a no_conform_lens error, never a \
+                          fake pass.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -175,7 +179,7 @@ pub fn definitions() -> Vec<Tool> {
                     },
                     "format": {
                         "type": "string",
-                        "description": "Format name: pdf, cgm, svg, emf, ps, png, dib or qr (case-insensitive)."
+                        "description": "Format name: pdf, cgm, ps, svg, emf, wmf, png, dib or qr (case-insensitive)."
                     },
                     "profile": {
                         "type": "string",
@@ -529,12 +533,13 @@ mod tests {
     fn format_names_are_the_hub_formats() {
         assert_eq!(
             format_names(),
-            ["svg", "emf", "cgm", "pdf", "ps", "png", "dib", "qr"]
+            ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "qr"]
         );
         assert_eq!(
             parse_format(" SVG ").expect("case-insensitive"),
             Format::Svg
         );
+        assert_eq!(parse_format("WMF").expect("case-insensitive"), Format::Wmf);
         let error = parse_format("bmp").expect_err("bmp is not a hub format");
         assert_eq!(error.kind(), "invalid_format");
         assert_eq!(error.class_name(), "ArgumentError");
@@ -553,6 +558,10 @@ mod tests {
         assert_eq!(matrix["svg"]["svg"], false);
         assert_eq!(matrix["png"]["svg"], true);
         assert_eq!(matrix["dib"]["pdf"], true);
+        assert_eq!(matrix["wmf"]["svg"], true);
+        assert_eq!(matrix["wmf"]["png"], true);
+        assert_eq!(matrix["svg"]["wmf"], false);
+        assert_eq!(matrix["qr"]["wmf"], false);
         let names: Vec<&str> = payload["formats"]
             .as_array()
             .expect("formats is an array")
@@ -560,25 +569,32 @@ mod tests {
             .map(|format| format["name"].as_str().expect("format names are strings"))
             .collect();
         assert_eq!(names, format_names());
-        let pdf = payload["formats"]
-            .as_array()
-            .expect("formats is an array")
+        let formats = payload["formats"].as_array().expect("formats is an array");
+        let pdf = formats
             .iter()
             .find(|format| format["name"] == "pdf")
             .expect("pdf is listed");
         assert_eq!(pdf["kind"], "vector");
         assert_eq!(pdf["conform_lens"], true);
-        let svg = payload["formats"]
-            .as_array()
-            .expect("formats is an array")
+        let ps = formats
+            .iter()
+            .find(|format| format["name"] == "ps")
+            .expect("ps is listed");
+        assert_eq!(ps["kind"], "vector");
+        assert_eq!(ps["conform_lens"], true);
+        let wmf = formats
+            .iter()
+            .find(|format| format["name"] == "wmf")
+            .expect("wmf is listed");
+        assert_eq!(wmf["kind"], "vector");
+        assert_eq!(wmf["conform_lens"], false);
+        let svg = formats
             .iter()
             .find(|format| format["name"] == "svg")
             .expect("svg is listed");
         assert_eq!(svg["kind"], "vector");
         assert_eq!(svg["conform_lens"], false);
-        let qr = payload["formats"]
-            .as_array()
-            .expect("formats is an array")
+        let qr = formats
             .iter()
             .find(|format| format["name"] == "qr")
             .expect("qr is listed");

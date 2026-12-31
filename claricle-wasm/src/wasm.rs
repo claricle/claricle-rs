@@ -87,7 +87,7 @@ pub fn supports(from: &str, to: &str) -> Result<bool, JsValue> {
 }
 
 /// The hub's format names in canonical order:
-/// `["svg", "emf", "cgm", "pdf", "ps", "png", "dib", "qr"]`.
+/// `["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "qr"]`.
 #[wasm_bindgen]
 pub fn formats() -> Vec<String> {
     api::formats().into_iter().map(str::to_string).collect()
@@ -96,6 +96,10 @@ pub fn formats() -> Vec<String> {
 /// Runs the conformance lens for format `format` (`profile` optional; the
 /// lens's default profile when omitted/undefined) and returns the
 /// diagnostics-v1 report as a JS object.
+///
+/// Lenses: `pdf` (profiles `pdfa4`, `pdfua2`, `wtpdf`; default `structural`),
+/// `cgm` (`webcgm21`) and `ps` (`postscript-level-1`, `postscript-level-2`,
+/// `postscript-level-3`; default from the source's `%%LanguageLevel`).
 ///
 /// Throws a JS `Error` on failure (`err.kind`: `no_conform_lens`,
 /// `unknown_profile`, `decode`, `invalid_format`; `err.name` is the matching

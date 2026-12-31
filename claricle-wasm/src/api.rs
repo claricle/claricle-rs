@@ -12,27 +12,28 @@ use claricle::{Format, LossReport};
 use serde::Serialize;
 
 /// The hub's formats in canonical order (the order [`formats`] answers in).
-pub const FORMATS: [Format; 8] = [
+pub const FORMATS: [Format; 9] = [
     Format::Svg,
     Format::Emf,
     Format::Cgm,
     Format::Pdf,
     Format::Ps,
+    Format::Wmf,
     Format::Png,
     Format::Dib,
     Format::Qr,
 ];
 
 /// The format names in canonical order: `["svg", "emf", "cgm", "pdf", "ps",
-/// "png", "dib", "qr"]`.
+/// "wmf", "png", "dib", "qr"]`.
 #[must_use]
 pub fn formats() -> Vec<&'static str> {
     FORMATS.iter().map(|format| format.name()).collect()
 }
 
-/// Resolves a format name (`svg`, `emf`, `cgm`, `pdf`, `ps`, `png`, `dib`,
-/// `qr`) to its hub [`Format`]. Matching ignores surrounding whitespace and
-/// case.
+/// Resolves a format name (`svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`,
+/// `dib`, `qr`) to its hub [`Format`]. Matching ignores surrounding
+/// whitespace and case.
 ///
 /// # Errors
 ///
@@ -129,6 +130,11 @@ pub fn convert(bytes: &[u8], from: &str, to: &str) -> Result<ConvertOutput, Wasm
 /// hub's [`claricle::Error`] variants mapped onto [`WasmError`] otherwise:
 /// `NoConformLens` for a format with no Rust lens, `UnknownProfile` for an
 /// undefined profile, `Decode` for unparseable bytes.
+///
+/// The lenses composed are `pdf` (`pdfa4`, `pdfua2`, `wtpdf`; default
+/// `structural`), `cgm` (`webcgm21`) and `ps` (`postscript-level-1`,
+/// `postscript-level-2`, `postscript-level-3`; default from the source's
+/// `%%LanguageLevel`).
 pub fn conform(
     bytes: &[u8],
     format: &str,
@@ -260,11 +266,53 @@ mod tests {
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\">\
 <rect width=\"16\" height=\"16\" fill=\"#000000\"/></svg>";
 
+    /// A faithful PostScript page (no `%%LanguageLevel` header).
+    const SIMPLE_PS: &[u8] = b"%!PS-Adobe-3.0\n%%BoundingBox: 0 0 100 100\n0 0 moveto 10 10 lineto 10 0 lineto closepath fill\nshowpage\n";
+
+    /// One standard WMF record: a 32-bit word count (including the 6-byte
+    /// header), the record function and the payload.
+    fn wmf_record(function: u16, body: &[u8]) -> Vec<u8> {
+        let size_words =
+            u16::try_from((6 + body.len()) / 2).expect("record size fits a word count");
+        let mut out = u32::from(size_words).to_le_bytes().to_vec();
+        out.extend_from_slice(&function.to_le_bytes());
+        out.extend_from_slice(body);
+        out
+    }
+
+    /// A standard WMF drawing one red-filled 60x40 rectangle without a
+    /// stroke (`wmf::Document::to_drawing` playback source).
+    fn wmf_rect_fixture() -> Vec<u8> {
+        let records = [
+            // CreateBrushIndirect: BS_SOLID red (COLORREF 0x000000FF).
+            wmf_record(0x02FC, &[0, 0, 0xFF, 0, 0, 0, 0, 0]),
+            wmf_record(0x012D, &[0, 0]),       // SelectObject: object 0
+            wmf_record(0x012D, &[0x08, 0x80]), // SelectObject: NULL_PEN
+            // Rectangle: bottom 40, right 60, top 0, left 0.
+            wmf_record(0x041B, &[40, 0, 60, 0, 0, 0, 0, 0]),
+            wmf_record(0x0000, &[]), // EOF
+        ];
+        let body_len: usize = records.iter().map(Vec::len).sum();
+        let total_bytes = 18 + body_len;
+        let mut wmf = Vec::with_capacity(total_bytes);
+        wmf.extend_from_slice(&1u16.to_le_bytes()); // memory metafile
+        wmf.extend_from_slice(&9u16.to_le_bytes()); // header size in words
+        wmf.extend_from_slice(&0x0300u16.to_le_bytes()); // version
+        wmf.extend_from_slice(&u32::try_from(total_bytes / 2).unwrap().to_le_bytes());
+        wmf.extend_from_slice(&1u16.to_le_bytes()); // object table entries
+        wmf.extend_from_slice(&7u32.to_le_bytes()); // largest record in words
+        wmf.extend_from_slice(&0u16.to_le_bytes()); // parameters
+        for record in &records {
+            wmf.extend_from_slice(record);
+        }
+        wmf
+    }
+
     #[test]
     fn formats_are_the_hub_formats_in_order() {
         assert_eq!(
             formats(),
-            ["svg", "emf", "cgm", "pdf", "ps", "png", "dib", "qr"]
+            ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "qr"]
         );
     }
 
@@ -274,6 +322,14 @@ mod tests {
         assert_eq!(supports("svg", "emf"), Ok(true));
         assert_eq!(supports("qr", "svg"), Ok(true));
         assert_eq!(supports("png", "dib"), Ok(true));
+        // WMF is source-only: every other format converts from it, no pair
+        // targets it.
+        assert_eq!(supports("wmf", "svg"), Ok(true));
+        assert_eq!(supports("wmf", "png"), Ok(true));
+        assert_eq!(supports("wmf", "qr"), Ok(true));
+        assert_eq!(supports("svg", "wmf"), Ok(false));
+        assert_eq!(supports("qr", "wmf"), Ok(false));
+        assert_eq!(supports("wmf", "wmf"), Ok(false));
         // Same-format pairs are never conversions.
         assert_eq!(supports("svg", "svg"), Ok(false));
         // Raster -> vector tracing composes through the drawing model.
@@ -281,6 +337,7 @@ mod tests {
         assert_eq!(supports("dib", "pdf"), Ok(true));
         // Format names are matched case-insensitively.
         assert_eq!(supports("SVG", " PNG "), Ok(true));
+        assert_eq!(supports("WMF", "svg"), Ok(true));
     }
 
     #[test]
@@ -317,6 +374,25 @@ mod tests {
         assert_eq!(&output.bytes[..4], &[0x01, 0x00, 0x00, 0x00]);
         assert_eq!(&output.bytes[40..44], b" EMF");
         assert!(output.loss.faithful);
+    }
+
+    #[test]
+    fn convert_wmf_to_svg_returns_bytes_and_a_faithful_loss() {
+        let wmf = wmf_rect_fixture();
+        let output = convert(&wmf, "wmf", "svg").expect("wmf -> svg converts");
+        assert!(std::str::from_utf8(&output.bytes)
+            .expect("SVG output is UTF-8")
+            .contains("<svg"));
+        assert!(output.loss.faithful);
+        assert!(output.loss.entries.is_empty());
+
+        let raster = convert(&wmf, "wmf", "png").expect("wmf -> png converts");
+        assert!(raster.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        assert!(raster.loss.faithful);
+
+        let unsupported = convert(&wmf, "svg", "wmf").expect_err("the hub has no WMF writer");
+        assert_eq!(unsupported.kind(), "unsupported");
+        assert_eq!(unsupported.to_json()["to"], "wmf");
     }
 
     #[test]
@@ -472,6 +548,52 @@ mod tests {
         assert_eq!(wire["schema_version"], 1);
         assert!(wire["diagnostics"].is_array());
         assert!(wire["summary"]["errors"].is_number());
+    }
+
+    #[test]
+    fn conform_on_postscript_returns_a_diagnostics_v1_report() {
+        let report = conform(SIMPLE_PS, "ps", None).expect("the PostScript lens runs");
+        assert_eq!(report.schema_version, 1);
+        assert_eq!(report.producer.name, "eikogram-ps");
+        assert_eq!(report.profile.id, "postscript-level-3");
+        assert!(report.is_valid());
+        assert!(report.diagnostics().is_empty());
+
+        let report = conform(SIMPLE_PS, "ps", Some("postscript-level-1"))
+            .expect("the named PostScript profile runs");
+        assert_eq!(report.profile.id, "postscript-level-1");
+        assert!(report.is_valid());
+
+        let level3 = b"%!PS-Adobe-3.0\n0 0 moveto shfill\n";
+        let report = conform(level3, "ps", Some("postscript-level-1"))
+            .expect("the named PostScript profile runs");
+        assert!(!report.is_valid());
+        let diagnostic = report.diagnostics().first().expect("one finding");
+        assert_eq!(diagnostic.code, "level");
+        assert_eq!(
+            diagnostic.requirement_id,
+            "postscript.level.operator-available"
+        );
+
+        let grammar = conform(b")", "ps", None).expect("grammar failures are report findings");
+        assert!(!grammar.is_valid());
+        assert_eq!(grammar.diagnostics()[0].code, "grammar");
+        assert_eq!(
+            grammar.diagnostics()[0].requirement_id,
+            "postscript.grammar.syntax"
+        );
+
+        let unknown = conform(SIMPLE_PS, "ps", Some("postscript-level-4"))
+            .expect_err("postscript-level-4 is not a PostScript profile");
+        assert_eq!(unknown.kind(), "unknown_profile");
+        assert_eq!(unknown.class_name(), "UnknownProfile");
+        assert_eq!(unknown.to_json()["format"], "ps");
+        assert_eq!(unknown.to_json()["profile"], "postscript-level-4");
+
+        let wire: serde_json::Value =
+            serde_json::from_str(&report.to_json()).expect("the report is diagnostics-v1 JSON");
+        assert_eq!(wire["schema_version"], 1);
+        assert!(wire["diagnostics"].is_array());
     }
 
     #[test]

@@ -1,11 +1,11 @@
 //! The conversion coverage gate (claricle/claricle#193).
 //!
 //! `tests/fixtures/conversion-matrix.tsv` is the deterministic conversion
-//! ledger: one row for every ordered [`Format`] pair (all 64, including the
-//! same-format `unsupported` rows) recording the lane and projection the
-//! pair composes through, the canonical source fixture its evidence uses,
-//! and the measured outcome (`faithful`, `lossy`, or `refused`) with the
-//! loss codes the hub records.
+//! ledger: one row for every ordered [`Format`] pair (all 81, including the
+//! same-format `unsupported` rows and the source-only WMF target rows)
+//! recording the lane and projection the pair composes through, the canonical
+//! source fixture its evidence uses, and the measured outcome (`faithful`,
+//! `lossy`, or `refused`) with the loss codes the hub records.
 //!
 //! The gate fails when the hub's `supports` matrix and the ledger diverge
 //! in either direction, when a supported pair's real conversion disagrees
@@ -19,12 +19,13 @@ use std::time::{Duration, Instant};
 use claricle::{convert, supports, Error, Format, LossReport};
 use eikomatrix_qr::{encode, PngOptions};
 
-const FORMATS: [Format; 8] = [
+const FORMATS: [Format; 9] = [
     Format::Svg,
     Format::Emf,
     Format::Cgm,
     Format::Pdf,
     Format::Ps,
+    Format::Wmf,
     Format::Png,
     Format::Dib,
     Format::Qr,
@@ -53,6 +54,51 @@ const SIMPLE_PS: &str = concat!(
     "newpath 10 20 moveto 40 20 lineto 40 50 lineto 10 50 lineto closepath fill\n",
     "showpage\n",
 );
+
+/// One standard WMF record: a 32-bit word count (including the 6-byte
+/// header), the record function and the payload.
+fn wmf_record(function: u16, body: &[u8]) -> Vec<u8> {
+    assert!(
+        body.len().is_multiple_of(2),
+        "WMF record bodies are 16-bit aligned"
+    );
+    let size_words = u16::try_from((6 + body.len()) / 2).expect("record size fits a word count");
+    let mut out = u32::from(size_words).to_le_bytes().to_vec();
+    out.extend_from_slice(&function.to_le_bytes());
+    out.extend_from_slice(body);
+    out
+}
+
+/// A minimal standard WMF (MS-WMF metaheader + records) drawing one
+/// red-filled rectangle on a 60x40 canvas: a solid red brush, the NULL_PEN
+/// stock object and a `META_RECTANGLE` from (0, 0) to (60, 40).
+fn wmf_rect_fixture() -> Vec<u8> {
+    let mut records = Vec::new();
+    records.extend(wmf_record(0x02FC, &[0, 0, 0xFF, 0, 0, 0, 0, 0])); // CreateBrushIndirect: solid red
+    records.extend(wmf_record(0x012D, &[0, 0])); // SelectObject: object 0 (the red brush)
+    records.extend(wmf_record(0x012D, &[0x08, 0x80])); // SelectObject: NULL_PEN stock object
+    records.extend(wmf_record(0x041B, &[40, 0, 60, 0, 0, 0, 0, 0])); // Rectangle: bottom, right, top, left
+    records.extend(wmf_record(0x0000, &[])); // EOF
+    let total_bytes = 18 + records.len();
+    assert!(
+        total_bytes.is_multiple_of(2),
+        "WMF records are 16-bit aligned"
+    );
+    let mut wmf = Vec::with_capacity(total_bytes);
+    wmf.extend_from_slice(&1u16.to_le_bytes()); // file type: memory metafile
+    wmf.extend_from_slice(&9u16.to_le_bytes()); // header size in words
+    wmf.extend_from_slice(&0x0300u16.to_le_bytes()); // version
+    wmf.extend_from_slice(
+        &u32::try_from(total_bytes / 2)
+            .expect("size fits")
+            .to_le_bytes(),
+    );
+    wmf.extend_from_slice(&1u16.to_le_bytes()); // object table entries
+    wmf.extend_from_slice(&7u32.to_le_bytes()); // largest record in words
+    wmf.extend_from_slice(&0u16.to_le_bytes()); // parameters
+    wmf.extend_from_slice(&records);
+    wmf
+}
 
 fn short(class: u8, id: u8, params: &[u8]) -> Vec<u8> {
     let header = ((u16::from(class)) << 12) | ((u16::from(id) & 0x7F) << 5) | params.len() as u16;
@@ -162,6 +208,7 @@ fn canonical_fixture_name(format: Format) -> &'static str {
         Format::Cgm => "polygon-cgm",
         Format::Pdf => "polygon-pdf",
         Format::Ps => "simple-ps",
+        Format::Wmf => "rect-wmf",
         Format::Png => "rect-png",
         Format::Dib => "rect-dib",
         Format::Qr => "hello-world-qr",
@@ -175,6 +222,7 @@ fn canonical_fixture(format: Format) -> Vec<u8> {
         Format::Cgm => cgm_fill_fixture(),
         Format::Pdf => polygon_pdf_fixture(),
         Format::Ps => SIMPLE_PS.as_bytes().to_vec(),
+        Format::Wmf => wmf_rect_fixture(),
         Format::Png => rect_png_fixture(),
         Format::Dib => rect_dib_fixture(),
         Format::Qr => qr_fixture(),
@@ -305,6 +353,11 @@ fn assert_format_classification() {
             format.is_matrix(),
             "{format}: matrix projection agrees with the matrix kind"
         );
+        assert_eq!(
+            format.has_writer(),
+            format != Format::Wmf,
+            "{format}: WMF is the source-only format (no writer)"
+        );
     }
 }
 
@@ -405,8 +458,8 @@ fn measure_result(
 fn generate_ledger() -> String {
     let mut out = String::new();
     out.push_str("# claricle conversion-matrix ledger (schema v1)\n");
-    out.push_str("# One tab-separated row per ordered format pair (64 rows).\n");
-    out.push_str("#   from, to       format names (svg, emf, cgm, pdf, ps, png, dib, qr)\n");
+    out.push_str("# One tab-separated row per ordered format pair (81 rows).\n");
+    out.push_str("#   from, to       format names (svg, emf, cgm, pdf, ps, wmf, png, dib, qr)\n");
     out.push_str("#   status         supported | unsupported\n");
     out.push_str("#   lane           vector | raster | matrix (- when unsupported)\n");
     out.push_str("#   projection     drawing->drawing | drawing->surface | surface->drawing |\n");
@@ -424,6 +477,7 @@ fn generate_ledger() -> String {
     );
     out.push_str("#   polygon-pdf     the hub's PDF output for polygon-cgm\n");
     out.push_str("#   simple-ps       100x100 PostScript page filling one red rectangle path\n");
+    out.push_str("#   rect-wmf        standard WMF drawing one red-filled 60x40 rectangle\n");
     out.push_str("#   rect-png        8x6 RGBA PNG with one red rectangle\n");
     out.push_str("#   rect-dib        8x6 DIB with one red rectangle\n");
     out.push_str("#   hello-world-qr  canonical QR bytes for \"HELLO WORLD\"\n");

@@ -1,10 +1,11 @@
 //! The hub's conversion entry point: the vector matrix through the Eikogram
-//! Drawing Model (SVG, EMF, CGM, PDF, PS), the PNG <-> DIB raster lane through
+//! Drawing Model (SVG, EMF, CGM, PDF, PS, and source-only WMF playback), the
+//! PNG <-> DIB raster lane through
 //! the `eikopixel` pixel surface, the raster -> vector tracing lane through
 //! `eikogram::tracing`, the QR lane through the `eikomatrix` matrix-symbol
 //! super-model, and the clear unsupported-pair errors.
 
-use claricle::{convert, Error, Format, LossReport};
+use claricle::{convert, supports, Error, Format, LossReport};
 use eikomatrix_qr::{encode, from_surface, PngOptions, QrMatrix};
 use eikopixel::ToSurface;
 
@@ -121,6 +122,92 @@ fn cgm_fill_fixture() -> Vec<u8> {
         short(0, 5, &[]),                      // END PICTURE
         short(0, 2, &[]),                      // END METAFILE
     ])
+}
+
+// ---------------------------------------------------------------------------
+// A standard WMF fixture builder (MS-WMF metaheader + records): a red-filled
+// 60x40 rectangle drawn with the NULL_PEN stock pen.
+// ---------------------------------------------------------------------------
+
+/// One standard WMF record: a 32-bit word count (including the 6-byte
+/// header), the record function and the payload.
+fn wmf_record(function: u16, body: &[u8]) -> Vec<u8> {
+    assert!(
+        body.len().is_multiple_of(2),
+        "WMF record bodies are 16-bit aligned"
+    );
+    let size_words = u16::try_from((6 + body.len()) / 2).expect("record size fits a word count");
+    let mut out = u32::from(size_words).to_le_bytes().to_vec();
+    out.extend_from_slice(&function.to_le_bytes());
+    out.extend_from_slice(body);
+    out
+}
+
+/// A standard WMF metaheader followed by `records`; the declared metafile
+/// size and largest-record words match the assembled bytes.
+fn wmf_document(version: u16, object_count: u16, max_record: u32, records: &[Vec<u8>]) -> Vec<u8> {
+    let body_len: usize = records.iter().map(Vec::len).sum();
+    let total_bytes = 18 + body_len;
+    assert!(
+        total_bytes.is_multiple_of(2),
+        "WMF records are 16-bit aligned"
+    );
+    let mut wmf = Vec::with_capacity(total_bytes);
+    wmf.extend_from_slice(&1u16.to_le_bytes()); // file type: memory metafile
+    wmf.extend_from_slice(&9u16.to_le_bytes()); // header size in words
+    wmf.extend_from_slice(&version.to_le_bytes());
+    wmf.extend_from_slice(
+        &u32::try_from(total_bytes / 2)
+            .expect("size fits")
+            .to_le_bytes(),
+    );
+    wmf.extend_from_slice(&object_count.to_le_bytes());
+    wmf.extend_from_slice(&max_record.to_le_bytes());
+    wmf.extend_from_slice(&0u16.to_le_bytes()); // parameters
+    for record in records {
+        wmf.extend_from_slice(record);
+    }
+    wmf
+}
+
+/// The records drawing one red-filled rectangle from (0, 0) to (60, 40)
+/// without a stroke, then EOF.
+fn wmf_rect_records() -> Vec<Vec<u8>> {
+    vec![
+        // CreateBrushIndirect: BS_SOLID red (COLORREF 0x000000FF), hatch 0.
+        wmf_record(0x02FC, &[0, 0, 0xFF, 0, 0, 0, 0, 0]),
+        wmf_record(0x012D, &[0, 0]), // SelectObject: object 0 (red brush)
+        wmf_record(0x012D, &[0x08, 0x80]), // SelectObject: NULL_PEN stock object
+        // Rectangle: bottom 40, right 60, top 0, left 0.
+        wmf_record(0x041B, &[40, 0, 60, 0, 0, 0, 0, 0]),
+        wmf_record(0x0000, &[]), // EOF
+    ]
+}
+
+/// The canonical WMF fixture: a standard WMF drawing one red-filled 60x40
+/// rectangle.
+fn wmf_rect_fixture() -> Vec<u8> {
+    wmf_document(0x0300, 1, 7, &wmf_rect_records())
+}
+
+/// The same drawing under a different metafile version word.
+fn wmf_rect_fixture_with_version(version: u16) -> Vec<u8> {
+    wmf_document(version, 1, 7, &wmf_rect_records())
+}
+
+/// A valid standard WMF that draws nothing: playback cannot establish a
+/// canvas.
+fn empty_wmf_fixture() -> Vec<u8> {
+    wmf_document(0x0300, 0, 3, &[wmf_record(0x0000, &[])])
+}
+
+/// The rectangle WMF without its EOF record: parsing recovers the framed
+/// prefix with a missing-EOF diagnostic and playback fails as a decode
+/// error.
+fn wmf_missing_eof_fixture() -> Vec<u8> {
+    let mut records = wmf_rect_records();
+    records.pop();
+    wmf_document(0x0300, 1, 7, &records)
 }
 
 fn tiny_png() -> Vec<u8> {
@@ -537,6 +624,162 @@ fn qr_and_postscript_pairs_are_wired_through_the_drawing_model() {
 }
 
 // ---------------------------------------------------------------------------
+// The WMF lane (Format::Wmf): source-only WMF playback through eikogram-emf.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn wmf_fixture_converts_to_svg_and_rasterizes_to_png() {
+    let wmf = wmf_rect_fixture();
+    let svg =
+        String::from_utf8(convert_ok(&wmf, Format::Wmf, Format::Svg)).expect("SVG output is UTF-8");
+    assert!(svg.starts_with("<?xml"), "{svg}");
+    assert!(svg.contains("<svg"), "{svg}");
+
+    let (png, report) =
+        convert(&wmf, Format::Wmf, Format::Png).expect("WMF -> PNG conversion succeeds");
+    assert!(report.is_faithful(), "WMF -> PNG report: {report}");
+    assert_eq!(&png[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+    let surface = surface_of_png(&png);
+    assert_eq!((surface.width, surface.height), (60, 40));
+    // The red fill covers the whole 60x40 canvas (WMF y axis points down).
+    assert_eq!(rgba_pixel(&surface, 0, 0), [255, 0, 0, 255]);
+    assert_eq!(rgba_pixel(&surface, 30, 20), [255, 0, 0, 255]);
+    assert_eq!(rgba_pixel(&surface, 59, 39), [255, 0, 0, 255]);
+
+    let dib = convert_ok(&wmf, Format::Wmf, Format::Dib);
+    assert_eq!(&dib[..4], &[40, 0, 0, 0]);
+}
+
+#[test]
+fn wmf_fixture_converts_to_every_drawing_target() {
+    let wmf = wmf_rect_fixture();
+    for target in [Format::Svg, Format::Emf, Format::Cgm, Format::Pdf] {
+        let (output, report) = convert(&wmf, Format::Wmf, target)
+            .unwrap_or_else(|error| panic!("WMF -> {target}: {error}"));
+        assert!(!output.is_empty(), "WMF -> {target} produced no bytes");
+        assert!(report.is_faithful(), "WMF -> {target} report: {report}");
+    }
+    // PostScript lowers a rectangle shape as its path and refuses the
+    // approximation loudly.
+    let error =
+        convert(&wmf, Format::Wmf, Format::Ps).expect_err("WMF -> PS is loud about the rectangle");
+    loud_loss(error, "shape-approximated");
+}
+
+#[test]
+fn wmf_playback_losses_compose_into_the_report() {
+    // Version 0x0200 is not a supported WMF version: playback records the
+    // stable loss code and still produces the drawing.
+    let wmf = wmf_rect_fixture_with_version(0x0200);
+    let (svg, report) = convert(&wmf, Format::Wmf, Format::Svg).expect("WMF still converts");
+    assert!(!svg.is_empty());
+    assert!(!report.is_faithful(), "lossy WMF playback must be loud");
+    assert!(
+        report
+            .entries()
+            .iter()
+            .any(|entry| entry.code == "wmf-version-unsupported"),
+        "{report}"
+    );
+}
+
+#[test]
+fn wmf_playback_failures_map_to_projection_and_decode_errors() {
+    // A standard WMF with no drawn content has no canvas: playback fails
+    // with the whole-projection loss code and the failure detail.
+    let empty = empty_wmf_fixture();
+    let error = convert(&empty, Format::Wmf, Format::Svg)
+        .expect_err("an empty standard WMF cannot establish a canvas");
+    let loss = loud_loss(error, "wmf-playback");
+    assert!(
+        loss.entries()[0].detail.contains("placeable bounds"),
+        "{loss}"
+    );
+
+    // A framed prefix without EOF decodes as a WMF document but playback
+    // refuses the incomplete record stream as a decode failure.
+    let missing_eof = wmf_missing_eof_fixture();
+    let error = convert(&missing_eof, Format::Wmf, Format::Svg)
+        .expect_err("a WMF without EOF cannot be played");
+    assert!(
+        matches!(
+            error,
+            Error::Decode {
+                format: Format::Wmf,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+
+    let error = convert(b"not a wmf", Format::Wmf, Format::Svg).expect_err("not a WMF");
+    assert!(
+        matches!(
+            error,
+            Error::Decode {
+                format: Format::Wmf,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn wmf_is_a_source_only_vector_format() {
+    let wmf = wmf_rect_fixture();
+    assert!(Format::Wmf.is_vector());
+    assert!(Format::Wmf.has_drawing_projection());
+    assert!(!Format::Wmf.has_writer());
+    assert!(!Format::Wmf.has_conform_lens());
+    for from in [
+        Format::Svg,
+        Format::Emf,
+        Format::Cgm,
+        Format::Pdf,
+        Format::Ps,
+        Format::Png,
+        Format::Dib,
+        Format::Qr,
+    ] {
+        assert!(!supports(from, Format::Wmf), "{from} -> wmf");
+        let error = convert(&[], from, Format::Wmf).expect_err("the hub has no WMF writer");
+        assert_eq!(
+            error,
+            Error::Unsupported {
+                from,
+                to: Format::Wmf
+            }
+        );
+    }
+    for to in [
+        Format::Svg,
+        Format::Emf,
+        Format::Cgm,
+        Format::Pdf,
+        Format::Ps,
+        Format::Png,
+        Format::Dib,
+        Format::Qr,
+    ] {
+        assert!(supports(Format::Wmf, to), "wmf -> {to}");
+    }
+    let error = convert(&wmf, Format::Wmf, Format::Wmf).expect_err("same-format WMF pair");
+    assert_eq!(
+        error,
+        Error::Unsupported {
+            from: Format::Wmf,
+            to: Format::Wmf
+        }
+    );
+
+    // WMF -> QR reaches the matrix projection through the drawing model and
+    // refuses a non-symbol drawing loudly.
+    let error = convert(&wmf, Format::Wmf, Format::Qr).expect_err("a plain WMF is not QR");
+    loud_loss(error, "empty-matrix");
+}
+
+// ---------------------------------------------------------------------------
 // The raster lane (PNG <-> DIB) through the eikopixel pixel surface.
 // ---------------------------------------------------------------------------
 
@@ -856,6 +1099,7 @@ fn same_format_pairs_answer_a_clear_error() {
         // Same-format pairs are not conversions.
         (Format::Svg, Format::Svg),
         (Format::Ps, Format::Ps),
+        (Format::Wmf, Format::Wmf),
         (Format::Png, Format::Png),
         (Format::Qr, Format::Qr),
     ] {
@@ -892,11 +1136,17 @@ fn format_names_are_stable() {
     assert_eq!(Format::Cgm.name(), "cgm");
     assert_eq!(Format::Pdf.name(), "pdf");
     assert_eq!(Format::Ps.name(), "ps");
+    assert_eq!(Format::Wmf.name(), "wmf");
     assert_eq!(Format::Png.name(), "png");
     assert_eq!(Format::Dib.name(), "dib");
     assert_eq!(Format::Qr.name(), "qr");
     assert!(Format::Cgm.is_vector());
     assert!(Format::Ps.is_vector());
+    assert!(Format::Wmf.is_vector());
+    assert!(Format::Wmf.has_drawing_projection());
+    assert!(!Format::Wmf.has_writer());
+    assert!(Format::Ps.has_conform_lens());
+    assert!(!Format::Wmf.has_conform_lens());
     assert!(Format::Png.is_raster());
     assert!(Format::Dib.is_raster());
     assert!(Format::Qr.is_matrix());
@@ -948,6 +1198,14 @@ fn invalid_source_bytes_answer_a_decode_error() {
         error,
         Error::Decode {
             format: Format::Ps,
+            ..
+        }
+    ));
+    let error = convert(b"not a wmf", Format::Wmf, Format::Svg).expect_err("not WMF");
+    assert!(matches!(
+        error,
+        Error::Decode {
+            format: Format::Wmf,
             ..
         }
     ));

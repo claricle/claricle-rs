@@ -7,6 +7,7 @@
 //! ```text
 //! eikogram-svg -> eikogram -> eikogram-emf     (SVG -> EMF)
 //! eikogram-emf -> eikogram -> eikogram-svg     (EMF -> SVG)
+//! eikogram-emf::wmf -> eikogram                (WMF projection, source only)
 //! eikogram-cgm -> eikogram                     (CGM projection)
 //! eikogram-pdf -> eikogram                     (PDF projection)
 //! eikogram-ps -> eikogram                      (PostScript projection)
@@ -22,9 +23,10 @@
 //!
 //! [`conform`] takes the bytes, the source [`Format`], and an optional
 //! profile, and runs the format's Rust conformance lens
-//! (`eikogram_pdf::conform`, `eikogram_cgm::conform`) returning a
-//! diagnostics-v1 [`lens_core::Report`]. A format with no Rust lens
-//! answers [`Error::NoConformLens`], never a fake pass.
+//! (`eikogram_pdf::conform`, `eikogram_cgm::conform`,
+//! `eikogram_ps::conform`) returning a diagnostics-v1
+//! [`lens_core::Report`]. A format with no Rust lens answers
+//! [`Error::NoConformLens`], never a fake pass.
 //!
 //! ## Format coverage
 //!
@@ -36,24 +38,29 @@
 //! (`ToMatrix` / `FromMatrix`) and the QR projections onto the drawing and
 //! surface super-models.
 //!
-//! | from \ to | `svg` | `emf` | `cgm` | `pdf` | `ps` | `png` | `dib` | `qr` |
-//! |-----------|-------|-------|-------|-------|------|-------|-------|------|
-//! | `svg`     | —     | YES   | YES   | YES   | YES  | YES   | YES   | YES  |
-//! | `emf`     | YES   | —     | YES   | YES   | YES  | YES   | YES   | YES  |
-//! | `cgm`     | YES   | YES   | —     | YES   | YES  | YES   | YES   | YES  |
-//! | `pdf`     | YES   | YES   | YES   | —     | YES  | YES   | YES   | YES  |
-//! | `ps`      | YES   | YES   | YES   | YES   | —    | YES   | YES   | YES  |
-//! | `png`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES  |
-//! | `dib`     | YES   | YES   | YES   | YES   | YES  | YES   | —     | YES  |
-//! | `qr`      | YES   | YES   | YES   | YES   | YES  | YES   | YES   | —    |
+//! | from \ to | `svg` | `emf` | `cgm` | `pdf` | `ps` | `wmf` | `png` | `dib` | `qr` |
+//! |-----------|-------|-------|-------|-------|------|-------|-------|-------|------|
+//! | `svg`     | —     | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES  |
+//! | `emf`     | YES   | —     | YES   | YES   | YES  | —     | YES   | YES   | YES  |
+//! | `cgm`     | YES   | YES   | —     | YES   | YES  | —     | YES   | YES   | YES  |
+//! | `pdf`     | YES   | YES   | YES   | —     | YES  | —     | YES   | YES   | YES  |
+//! | `ps`      | YES   | YES   | YES   | YES   | —    | —     | YES   | YES   | YES  |
+//! | `wmf`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES  |
+//! | `png`     | YES   | YES   | YES   | YES   | YES  | —     | —     | YES   | YES  |
+//! | `dib`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | —     | YES  |
+//! | `qr`      | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | —    |
 //!
-//! * **Vector (`Svg`, `Emf`, `Cgm`, `Pdf`, `Ps`)** — every ordered pair
+//! * **Vector (`Svg`, `Emf`, `Cgm`, `Pdf`, `Ps`, `Wmf`)** — every ordered pair
 //!   composes `source -> Drawing -> target`: SVG through the `eikogram-svg`
-//!   projection, EMF through `eikogram-emf` 0.1.0, CGM through
+//!   projection, EMF through `eikogram-emf` 0.1.1, CGM through
 //!   `eikogram-cgm` 0.1.2, PDF through `eikogram-pdf` 0.1.2 (first page),
-//!   and PostScript (PS and EPS source) through `eikogram-ps` 0.1.4
-//!   (first page). CGM input accepts both the binary and the clear-text
-//!   encodings.
+//!   and PostScript (PS and EPS source) through `eikogram-ps` 0.1.6
+//!   (first page). WMF is a source-only vector format: standard and
+//!   placeable WMF metafiles are played into the drawing model through
+//!   `eikogram-emf` 0.1.1 (`eikogram_emf::wmf::parse` and
+//!   `eikogram_emf::eikogram::wmf::playback`), and the hub has no WMF writer,
+//!   so every pair targeting `wmf` answers [`Error::Unsupported`]. CGM input
+//!   accepts both the binary and the clear-text encodings.
 //! * **Raster (`Png`, `Dib`)** — `Png <-> Dib` composes through the
 //!   `eikopixel` [`Surface`](eikopixel::Surface) with the projections of the
 //!   published `eikopixel-png` 0.2.0 and `eikopixel-dib` 0.1.0 crates.
@@ -93,9 +100,13 @@
 //!   through the drawing model.
 //!
 //! PS/EPS input and PDF output carry recoverable losses in the [`LossReport`]
-//! alongside the converted bytes. Failed projections answer [`Error::Projection`].
-//! Same-format pairs answer
-//! [`Error::Unsupported`].
+//! alongside the converted bytes; WMF playback records its `wmf-*` losses
+//! (an unsupported record, escape, version, palette or text option) the same
+//! way, and a WMF whole-projection playback failure answers
+//! [`Error::Projection`] with the `wmf-playback` entry (a malformed record
+//! stream answers [`Error::Decode`]). Failed projections answer
+//! [`Error::Projection`]. Same-format pairs and every pair targeting `wmf`
+//! answer [`Error::Unsupported`].
 //!
 //! The table marks the pairs wired in the hub; each pair is faithful when
 //! the source drawing carries only what the target can express. With the
@@ -119,6 +130,13 @@
 //!   fill/stroke run (`paint-split`); `ps` sources report losses for content
 //!   the drawing does not model (`operator-unsupported`,
 //!   `color-space-cmyk`, `fill-rule`, `page-multiple`);
+//! * `wmf` sources — WMF playback records the `wmf-*` codes for what the
+//!   drawing model cannot express (`wmf-record-unsupported`,
+//!   `wmf-escape-unsupported`, `wmf-version-unsupported`,
+//!   `wmf-map-mode-unsupported`, `wmf-text-options-unsupported`,
+//!   `wmf-pen-style-unsupported`, and the rest of the stable WMF loss-code
+//!   table) while still returning the drawing; a whole-projection playback
+//!   failure refuses with `wmf-playback`;
 //! * every vector -> raster pair — content the rasterizer does not model
 //!   (text runs, embedded images, pattern and hatch fills, `clip-from-path`)
 //!   answers the rasterizer's loss code (`text`, `image`, `pattern-fill`,
@@ -153,6 +171,9 @@ pub enum Format {
     Cgm,
     Pdf,
     Ps,
+    /// Standard or placeable Windows Metafile (WMF); a source-only vector
+    /// format (the hub has no WMF writer).
+    Wmf,
     Png,
     Dib,
     /// A QR symbol; the bytes are the standalone PNG rendering of the
@@ -161,8 +182,8 @@ pub enum Format {
 }
 
 impl Format {
-    /// The format's lower-case name (`svg`, `emf`, `cgm`, `pdf`, `ps`, `png`,
-    /// `dib`, `qr`).
+    /// The format's lower-case name (`svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`,
+    /// `png`, `dib`, `qr`).
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
@@ -171,6 +192,7 @@ impl Format {
             Format::Cgm => "cgm",
             Format::Pdf => "pdf",
             Format::Ps => "ps",
+            Format::Wmf => "wmf",
             Format::Png => "png",
             Format::Dib => "dib",
             Format::Qr => "qr",
@@ -183,7 +205,7 @@ impl Format {
     pub fn is_vector(self) -> bool {
         matches!(
             self,
-            Format::Svg | Format::Emf | Format::Cgm | Format::Pdf | Format::Ps
+            Format::Svg | Format::Emf | Format::Cgm | Format::Pdf | Format::Ps | Format::Wmf
         )
     }
 
@@ -202,12 +224,23 @@ impl Format {
     }
 
     /// Whether the hub wires an eikogram drawing projection for this format.
+    /// For [`Format::Wmf`] this is a source-only projection: WMF plays into
+    /// the drawing model, but the hub has no WMF writer (see
+    /// [`Format::has_writer`]).
     #[must_use]
     pub fn has_drawing_projection(self) -> bool {
         matches!(
             self,
-            Format::Svg | Format::Emf | Format::Cgm | Format::Pdf | Format::Ps
+            Format::Svg | Format::Emf | Format::Cgm | Format::Pdf | Format::Ps | Format::Wmf
         )
+    }
+
+    /// Whether the hub wires a serializer into this format (it can be a
+    /// conversion target). [`Format::Wmf`] is source-only, so no pair targets
+    /// it.
+    #[must_use]
+    pub fn has_writer(self) -> bool {
+        !matches!(self, Format::Wmf)
     }
 
     /// Whether the hub wires an `eikopixel` pixel-surface projection for this
@@ -228,7 +261,7 @@ impl Format {
     /// (composed by [`conform`]).
     #[must_use]
     pub fn has_conform_lens(self) -> bool {
-        matches!(self, Format::Pdf | Format::Cgm)
+        matches!(self, Format::Pdf | Format::Cgm | Format::Ps)
     }
 }
 
@@ -311,7 +344,7 @@ impl std::error::Error for Error {}
 /// the source format, [`Error::Projection`] when a projection fails, and
 /// [`Error::Serialize`] when the target serializer refuses the drawing.
 pub fn convert(bytes: &[u8], from: Format, to: Format) -> Result<(Vec<u8>, LossReport), Error> {
-    if from == to {
+    if from == to || !to.has_writer() {
         return Err(Error::Unsupported { from, to });
     }
     if from.has_drawing_projection() && (to.has_drawing_projection() || to.has_surface_projection())
@@ -346,14 +379,15 @@ pub fn convert(bytes: &[u8], from: Format, to: Format) -> Result<(Vec<u8>, LossR
 /// Whether [`convert`] implements the `from -> to` pair.
 ///
 /// Mirrors [`convert`]'s own dispatch: the same-format pair is never a
-/// conversion, every drawing -> drawing, surface -> surface, drawing ->
-/// surface and surface -> drawing pair composes, and every pair with one
-/// matrix side goes through the matrix lane when both sides have a
-/// projection. The capability query lets a caller (the FFI's matrix listing)
-/// advertise exactly the pairs `convert` will run.
+/// conversion, a format without a writer never answers as a target, every
+/// drawing -> drawing, surface -> surface, drawing -> surface and surface ->
+/// drawing pair composes, and every pair with one matrix side goes through
+/// the matrix lane when both sides have a projection. The capability query
+/// lets a caller (the FFI's matrix listing) advertise exactly the pairs
+/// `convert` will run.
 #[must_use]
 pub fn supports(from: Format, to: Format) -> bool {
-    if from == to {
+    if from == to || !to.has_writer() {
         return false;
     }
     if from.has_drawing_projection() && to.has_drawing_projection() {
@@ -379,15 +413,19 @@ pub fn supports(from: Format, to: Format) -> bool {
 ///
 /// `profile` names the profile to check; `None` runs the lens's default
 /// profile. The lenses composed are `eikogram_pdf::conform` (profiles
-/// `pdfa4`, `pdfua2`, `wtpdf`; default `structural`) and
-/// `eikogram_cgm::conform` (profile `webcgm21`; default).
+/// `pdfa4`, `pdfua2`, `wtpdf`; default `structural`),
+/// `eikogram_cgm::conform` (profile `webcgm21`; default) and
+/// `eikogram_ps::conform` (profiles `postscript-level-1`,
+/// `postscript-level-2`, `postscript-level-3`; default resolves the source's
+/// `%%LanguageLevel` header, Level 3 when absent or outside 1..3).
 ///
 /// # Errors
 ///
 /// Returns [`Error::NoConformLens`] for a format with no Rust conformance
 /// lens (never a fake pass), [`Error::UnknownProfile`] when `profile` is
 /// not defined by the format's lens, and [`Error::Decode`] when the bytes
-/// cannot be parsed as `from`.
+/// cannot be parsed as `from` (for PostScript, a malformed binary EPS
+/// wrapper; grammar failures are findings in the returned report).
 pub fn conform(
     bytes: &[u8],
     from: Format,
@@ -418,9 +456,38 @@ pub fn conform(
                 },
             })
         }
-        Format::Svg | Format::Emf | Format::Ps | Format::Png | Format::Dib | Format::Qr => {
+        Format::Ps => {
+            let level = postscript_level(profile)?;
+            let program = eps_program(bytes)?;
+            Ok(eikogram_ps::conform::validate(program, level))
+        }
+        Format::Svg | Format::Emf | Format::Wmf | Format::Png | Format::Dib | Format::Qr => {
             Err(Error::NoConformLens { format: from })
         }
+    }
+}
+
+/// The PostScript conformance lens's profile ids, in level order (the lens's
+/// own profile naming: one profile per target language level).
+const POSTSCRIPT_PROFILES: [&str; 3] = [
+    "postscript-level-1",
+    "postscript-level-2",
+    "postscript-level-3",
+];
+
+/// Resolves a PostScript conform profile to the lens's explicit language
+/// level. `None` leaves the level to the lens (the source's
+/// `%%LanguageLevel` header, Level 3 when absent or outside 1..3).
+fn postscript_level(profile: Option<&str>) -> Result<Option<u8>, Error> {
+    match profile {
+        None => Ok(None),
+        Some("postscript-level-1") => Ok(Some(1)),
+        Some("postscript-level-2") => Ok(Some(2)),
+        Some("postscript-level-3") => Ok(Some(3)),
+        Some(name) => Err(Error::UnknownProfile {
+            format: Format::Ps,
+            profile: name.to_string(),
+        }),
     }
 }
 
@@ -429,7 +496,8 @@ fn conform_profiles(format: Format) -> Vec<&'static str> {
     match format {
         Format::Pdf => eikogram_pdf::conform::known_profiles(),
         Format::Cgm => vec![eikogram_cgm::conform::PROFILE_NAME],
-        Format::Svg | Format::Emf | Format::Ps | Format::Png | Format::Dib | Format::Qr => {
+        Format::Ps => POSTSCRIPT_PROFILES.to_vec(),
+        Format::Svg | Format::Emf | Format::Wmf | Format::Png | Format::Dib | Format::Qr => {
             Vec::new()
         }
     }
@@ -605,6 +673,26 @@ fn drawing_from(bytes: &[u8], format: Format, loss: &mut LossReport) -> Result<D
             loss.merge(projected.loss);
             Ok(projected.drawing)
         }
+        Format::Wmf => {
+            let document = eikogram_emf::wmf::parse(bytes, &eikogram_emf::ParseLimits::default())
+                .map_err(|failure| Error::Decode {
+                format,
+                detail: failure.to_string(),
+            })?;
+            let (drawing, playback_loss) = eikogram_emf::eikogram::wmf::playback(&document)
+                .map_err(|failure| match failure {
+                    eikogram_emf::eikogram::wmf::PlaybackFailure::Decode(detail) => {
+                        Error::Decode { format, detail }
+                    }
+                    eikogram_emf::eikogram::wmf::PlaybackFailure::Dimension(detail) => {
+                        Error::Projection {
+                            loss: LossReport::loss("wmf-playback", detail),
+                        }
+                    }
+                })?;
+            loss.merge(playback_loss);
+            Ok(drawing)
+        }
         Format::Png | Format::Dib | Format::Qr => Err(Error::Unsupported {
             from: format,
             to: format,
@@ -673,7 +761,7 @@ fn drawing_to(drawing: &Drawing, format: Format) -> Result<(Vec<u8>, LossReport)
                 .map_err(|loss| Error::Projection { loss })?;
             Ok((bytes, LossReport::faithful()))
         }
-        Format::Png | Format::Dib | Format::Qr => Err(Error::Unsupported {
+        Format::Wmf | Format::Png | Format::Dib | Format::Qr => Err(Error::Unsupported {
             from: format,
             to: format,
         }),
@@ -706,12 +794,16 @@ fn surface_from(bytes: &[u8], format: Format) -> Result<eikopixel::Surface, Erro
                 loss: lift_surface_loss(loss),
             })
         }
-        Format::Svg | Format::Emf | Format::Cgm | Format::Pdf | Format::Ps | Format::Qr => {
-            Err(Error::Unsupported {
-                from: format,
-                to: format,
-            })
-        }
+        Format::Svg
+        | Format::Emf
+        | Format::Cgm
+        | Format::Pdf
+        | Format::Ps
+        | Format::Wmf
+        | Format::Qr => Err(Error::Unsupported {
+            from: format,
+            to: format,
+        }),
     }
 }
 
@@ -740,12 +832,16 @@ fn surface_to(
                 LossReport::faithful(),
             ))
         }
-        Format::Svg | Format::Emf | Format::Cgm | Format::Pdf | Format::Ps | Format::Qr => {
-            Err(Error::Unsupported {
-                from: format,
-                to: format,
-            })
-        }
+        Format::Svg
+        | Format::Emf
+        | Format::Cgm
+        | Format::Pdf
+        | Format::Ps
+        | Format::Wmf
+        | Format::Qr => Err(Error::Unsupported {
+            from: format,
+            to: format,
+        }),
     }
 }
 
@@ -801,7 +897,7 @@ fn matrix_from(bytes: &[u8], format: Format, loss: &mut LossReport) -> Result<Qr
                 loss: lift_matrix_loss(loss),
             })
         }
-        Format::Svg | Format::Emf | Format::Cgm | Format::Pdf | Format::Ps => {
+        Format::Svg | Format::Emf | Format::Cgm | Format::Pdf | Format::Ps | Format::Wmf => {
             let drawing = drawing_from(bytes, format, loss)?;
             QrMatrix::from_drawing(&drawing).map_err(|loss| Error::Projection { loss })
         }
@@ -826,6 +922,7 @@ fn matrix_to(matrix: &QrMatrix, to: Format) -> Result<(Vec<u8>, LossReport), Err
                 .map_err(|loss| Error::Projection { loss })?;
             drawing_to(&drawing, to)
         }
+        Format::Wmf => Err(Error::Unsupported { from: to, to }),
         Format::Png | Format::Dib => {
             let surface = matrix.to_surface().map_err(|loss| Error::Projection {
                 loss: lift_surface_loss(loss),
@@ -859,12 +956,13 @@ fn lift_surface_loss(loss: eikopixel::LossReport) -> LossReport {
 mod tests {
     use super::*;
 
-    const FORMATS: [Format; 8] = [
+    const FORMATS: [Format; 9] = [
         Format::Svg,
         Format::Emf,
         Format::Cgm,
         Format::Pdf,
         Format::Ps,
+        Format::Wmf,
         Format::Png,
         Format::Dib,
         Format::Qr,
@@ -907,6 +1005,7 @@ mod tests {
                 Format::Cgm,
                 Format::Pdf,
                 Format::Ps,
+                Format::Wmf,
                 Format::Png,
                 Format::Dib,
                 Format::Qr,
@@ -914,8 +1013,36 @@ mod tests {
                 if from == to {
                     continue;
                 }
-                assert!(supports(from, to), "{from} -> {to}");
+                assert_eq!(
+                    supports(from, to),
+                    to != Format::Wmf,
+                    "{from} -> {to} (wmf has no writer)"
+                );
             }
+        }
+    }
+
+    #[test]
+    fn wmf_is_source_only_and_reaches_every_other_format() {
+        assert!(Format::Wmf.is_vector());
+        assert!(Format::Wmf.has_drawing_projection());
+        assert!(!Format::Wmf.has_writer());
+        for from in FORMATS {
+            if from != Format::Wmf {
+                assert!(!supports(from, Format::Wmf), "{from} -> wmf");
+            }
+        }
+        for to in [
+            Format::Svg,
+            Format::Emf,
+            Format::Cgm,
+            Format::Pdf,
+            Format::Ps,
+            Format::Png,
+            Format::Dib,
+            Format::Qr,
+        ] {
+            assert!(supports(Format::Wmf, to), "wmf -> {to}");
         }
     }
 
@@ -930,7 +1057,7 @@ mod tests {
     }
 
     #[test]
-    fn qr_reaches_every_other_format() {
+    fn qr_reaches_every_other_format_with_a_writer() {
         for to in [
             Format::Svg,
             Format::Emf,
@@ -943,6 +1070,9 @@ mod tests {
             assert!(supports(Format::Qr, to), "qr -> {to}");
             assert!(supports(to, Format::Qr), "{to} -> qr");
         }
+        // WMF is source-only: the QR lane has no writer to target it.
+        assert!(!supports(Format::Qr, Format::Wmf));
+        assert!(supports(Format::Wmf, Format::Qr));
     }
 
     #[test]
@@ -960,6 +1090,41 @@ mod tests {
         );
         let display = Error::Projection { loss }.to_string();
         assert!(display.contains("surface-too-large"), "{display}");
+    }
+
+    #[test]
+    fn postscript_profiles_map_to_language_levels() {
+        assert_eq!(postscript_level(None).unwrap(), None);
+        assert_eq!(
+            postscript_level(Some("postscript-level-1")).unwrap(),
+            Some(1)
+        );
+        assert_eq!(
+            postscript_level(Some("postscript-level-2")).unwrap(),
+            Some(2)
+        );
+        assert_eq!(
+            postscript_level(Some("postscript-level-3")).unwrap(),
+            Some(3)
+        );
+        assert_eq!(
+            postscript_level(Some("postscript-level-4")).unwrap_err(),
+            Error::UnknownProfile {
+                format: Format::Ps,
+                profile: "postscript-level-4".to_string(),
+            }
+        );
+        assert_eq!(
+            conform_profiles(Format::Ps),
+            [
+                "postscript-level-1",
+                "postscript-level-2",
+                "postscript-level-3"
+            ]
+        );
+        assert!(Format::Ps.has_conform_lens());
+        assert!(conform_profiles(Format::Wmf).is_empty());
+        assert!(!Format::Wmf.has_conform_lens());
     }
 
     #[test]

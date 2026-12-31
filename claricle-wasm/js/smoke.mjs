@@ -4,10 +4,10 @@
 // Loads the built package (claricle-wasm/pkg by default, or the path given as
 // the first argument / in CLARICLE_WASM_PKG) and exercises the hub on wasm32:
 // the format catalog and the full supports matrix, the raster lane
-// (SVG <-> PNG, PNG <-> DIB), the vector lane (EMF, PDF, PS/EPS, CGM), the
+// (SVG <-> PNG, PNG <-> DIB), the vector lane (EMF, PDF, PS/EPS, WMF, CGM), the
 // raster -> vector tracing lane, the QR lane, the conformance lens, the
 // loss-report shape and the structured error mapping. Every supported pair in
-// the 8x8 matrix is converted (either bytes + loss or a loud projection
+// the 9x9 matrix is converted (either bytes + loss or a loud projection
 // refusal).
 //
 // Prints one PASS/FAIL line per check and exits non-zero when any check
@@ -218,6 +218,45 @@ const CGM_FILL_FIXTURE = concatBytes([
   cgmShort(0, 2, new Uint8Array(0)), // END METAFILE
 ]);
 
+// A standard WMF drawing one red-filled 60x40 rectangle: the same fixture as
+// claricle's `wmf_rect_fixture`.
+function wmfRecord(functionCode, body) {
+  must(body.length % 2 === 0, "WMF record bodies are 16-bit aligned");
+  const sizeWords = (6 + body.length) / 2;
+  const out = new Uint8Array(6 + body.length);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, sizeWords, true);
+  view.setUint16(4, functionCode, true);
+  out.set(body, 6);
+  return out;
+}
+
+function wmfRectFixture() {
+  const records = [
+    // CreateBrushIndirect: BS_SOLID red (COLORREF 0x000000FF), hatch 0.
+    wmfRecord(0x02fc, [0, 0, 0xff, 0, 0, 0, 0, 0]),
+    wmfRecord(0x012d, [0, 0]), // SelectObject: object 0
+    wmfRecord(0x012d, [0x08, 0x80]), // SelectObject: NULL_PEN
+    // Rectangle: bottom 40, right 60, top 0, left 0.
+    wmfRecord(0x041b, [40, 0, 60, 0, 0, 0, 0, 0]),
+    wmfRecord(0x0000, []), // EOF
+  ];
+  const body = concatBytes(records);
+  const totalBytes = 18 + body.length;
+  const header = new Uint8Array(18);
+  const view = new DataView(header.buffer);
+  view.setUint16(0, 1, true); // memory metafile
+  view.setUint16(2, 9, true); // header size in words
+  view.setUint16(4, 0x0300, true); // version
+  view.setUint32(6, totalBytes / 2, true);
+  view.setUint16(10, 1, true); // object table entries
+  view.setUint32(12, 7, true); // largest record in words
+  view.setUint16(16, 0, true); // parameters
+  return concatBytes([header, body]);
+}
+
+const WMF_FIXTURE = wmfRectFixture();
+
 // The canonical QR bytes (the standalone PNG rendering of a version 1
 // "HELLO WORLD" symbol from eikomatrix_qr::encode / to_png with default
 // options).
@@ -252,7 +291,7 @@ try {
   const png = convert(svg, "svg", "png").bytes;
   const dib = convert(png, "png", "dib").bytes;
   const pdf = convert(cgm, "cgm", "pdf").bytes;
-  fixture = { svg, emf, cgm, pdf, ps, png, dib, qr: QR_PNG };
+  fixture = { svg, emf, cgm, pdf, ps, wmf: WMF_FIXTURE, png, dib, qr: QR_PNG };
   record(
     true,
     "fixtures prepare one source document per format",
@@ -273,7 +312,7 @@ try {
 check("formats returns the hub formats in canonical order", () => {
   const got = formats();
   must(Array.isArray(got), `formats() returned ${typeof got}`);
-  const expected = ["svg", "emf", "cgm", "pdf", "ps", "png", "dib", "qr"];
+  const expected = ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "qr"];
   must(
     got.length === expected.length && expected.every((name, index) => got[index] === name),
     `got ${JSON.stringify(got)}`,
@@ -281,25 +320,27 @@ check("formats returns the hub formats in canonical order", () => {
   return got.join(",");
 });
 
-check("supports answers the full 8x8 matrix", () => {
+check("supports answers the full 9x9 matrix", () => {
   const names = formats();
   let supported = 0;
-  let sameFormat = 0;
+  let unsupported = 0;
   for (const from of names) {
     for (const to of names) {
-      const expected = from !== to;
+      const expected = from !== to && to !== "wmf";
       const got = supports(from, to);
       must(got === expected, `supports(${from}, ${to}) = ${got}, expected ${expected}`);
       if (got) supported += 1;
-      else sameFormat += 1;
+      else unsupported += 1;
     }
   }
-  must(supported === 56, `expected 56 supported pairs, got ${supported}`);
-  must(sameFormat === 8, `expected 8 same-format pairs, got ${sameFormat}`);
+  must(supported === 64, `expected 64 supported pairs, got ${supported}`);
+  must(unsupported === 17, `expected 17 unsupported pairs, got ${unsupported}`);
   must(supports("SVG", " PNG ") === true, "format names must match case-insensitively");
   must(supports("png", "svg") === true, "raster -> vector tracing must be wired");
   must(supports("png", "dib") === true, "png -> dib must be wired");
-  return `${supported} supported, ${sameFormat} same-format`;
+  must(supports("wmf", "svg") === true, "wmf -> svg must be wired");
+  must(supports("svg", "wmf") === false, "wmf must be source-only (no WMF writer)");
+  return `${supported} supported, ${unsupported} unsupported`;
 });
 
 check("svg -> png rasterizes and reports a faithful loss", () => {
@@ -410,6 +451,25 @@ check("cgm -> svg converts a CGM metafile", () => {
   return `${result.bytes.length} bytes, faithful=${result.loss.faithful}`;
 });
 
+check("wmf -> svg converts a WMF metafile", () => {
+  const result = convert(fixture.wmf, "wmf", "svg");
+  assertLossShape(result.loss, "wmf -> svg");
+  const svg = new TextDecoder().decode(result.bytes);
+  must(svg.startsWith("<?xml") && svg.includes("<svg"), "output is not SVG");
+  must(result.loss.faithful === true, `wmf -> svg is not faithful: ${JSON.stringify(result.loss)}`);
+  return `${result.bytes.length} bytes, faithful=${result.loss.faithful}`;
+});
+
+check("wmf -> png rasterizes a WMF metafile", () => {
+  const result = convert(fixture.wmf, "wmf", "png");
+  must(startsWithBytes(result.bytes, PNG_SIGNATURE), "missing PNG signature");
+  const size = pngSize(result.bytes);
+  must(size.width === 60 && size.height === 40, `got ${size.width}x${size.height}`);
+  assertLossShape(result.loss, "wmf -> png");
+  must(result.loss.faithful === true, `wmf -> png is not faithful: ${JSON.stringify(result.loss)}`);
+  return `${result.bytes.length} bytes, ${size.width}x${size.height}`;
+});
+
 check("qr -> svg projects the QR symbol", () => {
   const result = convert(fixture.qr, "qr", "svg");
   assertLossShape(result.loss, "qr -> svg");
@@ -491,6 +551,17 @@ check("conform(cgm, 'cgm') returns the webcgm21 report", () => {
   must(report.schema_version === 1, `schema_version is ${report.schema_version}`);
   must(Array.isArray(report.diagnostics), "diagnostics is not an array");
   return `profile=${report.profile && report.profile.id}, diagnostics=${report.diagnostics.length}`;
+});
+
+check("conform(ps, 'ps') returns the PostScript language-level report", () => {
+  const report = conform(fixture.ps, "ps");
+  must(report.schema_version === 1, `schema_version is ${report.schema_version}`);
+  must(report.producer && report.producer.name === "eikogram-ps", `producer ${JSON.stringify(report.producer)}`);
+  must(report.profile && report.profile.id === "postscript-level-3", `profile ${JSON.stringify(report.profile)}`);
+  must(report.valid === true, `expected a valid PostScript report, got ${JSON.stringify(report.diagnostics)}`);
+  const named = conform(fixture.ps, "ps", "postscript-level-1");
+  must(named.profile && named.profile.id === "postscript-level-1", `profile ${JSON.stringify(named.profile)}`);
+  return `profile=${report.profile.id}, valid=${report.valid}`;
 });
 
 // ---------------------------------------------------------------------------
@@ -605,27 +676,28 @@ check("conform on unparseable PDF bytes throws DecodeError", () => {
 });
 
 // ---------------------------------------------------------------------------
-// The full 8x8 conversion matrix: every supported pair must either convert
+// The full 9x9 conversion matrix: every supported pair must either convert
 // (bytes + loss report) or refuse loudly (Error::Projection with a loud
-// loss); every same-format pair must answer UnsupportedConversion.
+// loss); every same-format pair and every pair targeting the source-only wmf
+// must answer UnsupportedConversion.
 // ---------------------------------------------------------------------------
 
 const names = formats();
 let converted = 0;
 let loudRefusals = 0;
-let sameFormatRefusals = 0;
+let unsupportedRefusals = 0;
 
 for (const from of names) {
   for (const to of names) {
     const label = `matrix ${from} -> ${to}`;
-    if (from === to) {
+    if (from === to || to === "wmf") {
       try {
         expectError(
           () => convert(fixture[from], from, to),
           { kind: "unsupported", name: "UnsupportedConversion", from, to },
           label,
         );
-        sameFormatRefusals += 1;
+        unsupportedRefusals += 1;
         record(true, label, "unsupported");
       } catch (error) {
         record(false, label, error && error.message ? error.message : String(error));
@@ -665,7 +737,7 @@ for (const from of names) {
 }
 
 console.log(
-  `# matrix totals: ${converted} converted, ${loudRefusals} loud refusals, ${sameFormatRefusals} same-format unsupported`,
+  `# matrix totals: ${converted} converted, ${loudRefusals} loud refusals, ${unsupportedRefusals} unsupported`,
 );
 console.log(`SUMMARY ${passed} passed, ${failed} failed`);
 process.exitCode = failed === 0 ? 0 : 1;
