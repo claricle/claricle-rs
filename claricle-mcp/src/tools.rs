@@ -178,9 +178,10 @@ pub fn definitions() -> Vec<Tool> {
                           report. Formats with a lens: pdf (profiles pdfa4, pdfua2, wtpdf; default \
                           structural), cgm (profile webcgm21), ps (profiles postscript-level-1, \
                           postscript-level-2, postscript-level-3; default from the source's \
-                          %%LanguageLevel) and svg (profiles svg_2_secure_static, alias \
-                          svg-secure-static; default svg_2_secure_static). Other formats answer \
-                          a no_conform_lens error, never a fake pass.",
+                          %%LanguageLevel), svg (profiles svg_2_secure_static, alias \
+                          svg-secure-static; default svg_2_secure_static) and png (profiles png, \
+                          aliases png-1.2 and png1; default png; report profile id png-1.2). \
+                          Other formats answer a no_conform_lens error, never a fake pass.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -691,6 +692,12 @@ mod tests {
             .expect("svg is listed");
         assert_eq!(svg["kind"], "vector");
         assert_eq!(svg["conform_lens"], true);
+        let png = formats
+            .iter()
+            .find(|format| format["name"] == "png")
+            .expect("png is listed");
+        assert_eq!(png["kind"], "raster");
+        assert_eq!(png["conform_lens"], true);
         let qr = formats
             .iter()
             .find(|format| format["name"] == "qr")
@@ -838,5 +845,50 @@ mod tests {
             report["diagnostics"][0]["requirement_id"],
             "svg2.secure_static.script"
         );
+    }
+
+    #[test]
+    fn conform_on_png_runs_the_png_lens() {
+        // A real PNG with valid framing and CRCs: converted from a simple
+        // SVG rectangle through the hub.
+        let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2\" height=\"2\">\
+<rect width=\"2\" height=\"2\" fill=\"#ff0000\"/></svg>";
+        let (png, _) = claricle::convert(svg.as_bytes(), Format::Svg, Format::Png)
+            .expect("svg -> png converts");
+        let report = call_tool(
+            "claricle_conform",
+            &json!({"bytes_base64": crate::base64::encode(&png), "format": "png"}),
+        )
+        .expect("the PNG lens runs");
+        assert_eq!(report["producer"]["name"], "claricle");
+        assert_eq!(report["profile"]["id"], "png-1.2");
+        assert_eq!(report["valid"], true);
+        assert_eq!(report["diagnostics"], json!([]));
+
+        let alias = call_tool(
+            "claricle_conform",
+            &json!({
+                "bytes_base64": crate::base64::encode(&png),
+                "format": "png",
+                "profile": "png1"
+            }),
+        )
+        .expect("the PNG lens runs with an alias");
+        assert_eq!(alias["profile"]["id"], "png-1.2");
+
+        let unknown = call_tool(
+            "claricle_conform",
+            &json!({
+                "bytes_base64": crate::base64::encode(&png),
+                "format": "png",
+                "profile": "not-a-profile"
+            }),
+        )
+        .expect_err("an unknown profile is rejected");
+        let CallError::Tool(error) = unknown else {
+            panic!("expected a tool error, got {unknown:?}");
+        };
+        assert_eq!(error.kind(), "unknown_profile");
+        assert_eq!(error.class_name(), "UnknownProfile");
     }
 }

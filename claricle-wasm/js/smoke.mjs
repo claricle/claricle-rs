@@ -7,7 +7,7 @@
 // (SVG <-> PNG, PNG <-> DIB, and the JPEG/WebP/TIFF/GIF/BMP/AVIF/JPEG XL/HEIC
 // codecs), the vector lane (EMF, PDF, PS/EPS, WMF, CGM), the
 // raster -> vector tracing lane, the QR lane, the conformance lenses
-// (PDF/CGM/PostScript/SVG), the loss-report shape and the structured error mapping. Every supported pair in
+// (PDF/CGM/PostScript/SVG/PNG), the loss-report shape and the structured error mapping. Every supported pair in
 // the 17x17 matrix is converted (either bytes + loss or a loud projection
 // refusal).
 //
@@ -724,6 +724,47 @@ check("conform(svg, 'svg') flags a script element", () => {
   return `profile=${report.profile.id}, diagnostics=${report.diagnostics.length}`;
 });
 
+check("conform(png, 'png') returns the png-1.2 report", () => {
+  const report = conform(fixture.png, "png");
+  must(report.schema_version === 1, `schema_version is ${report.schema_version}`);
+  must(
+    report.producer && report.producer.name === "claricle",
+    `producer ${JSON.stringify(report.producer)}`,
+  );
+  must(
+    report.profile && report.profile.id === "png-1.2",
+    `profile ${JSON.stringify(report.profile)}`,
+  );
+  must(Array.isArray(report.diagnostics), "diagnostics is not an array");
+  must(
+    report.valid === true,
+    `expected a valid PNG report, got ${JSON.stringify(report.diagnostics)}`,
+  );
+  for (const alias of ["png", "png-1.2", "png1"]) {
+    const named = conform(fixture.png, "png", alias);
+    must(
+      named.profile && named.profile.id === "png-1.2",
+      `alias ${alias} profile ${JSON.stringify(named.profile)}`,
+    );
+  }
+  return `profile=${report.profile.id}, valid=${report.valid}`;
+});
+
+check("conform(png, 'png') flags a corrupted IHDR CRC", () => {
+  const corrupt = new Uint8Array(fixture.png);
+  corrupt[29] ^= 0xff; // first CRC byte of the IHDR chunk that starts at offset 8
+  const report = conform(corrupt, "png");
+  must(report.valid === false, "expected the corrupted CRC to be flagged");
+  must(
+    report.diagnostics.some(
+      (diagnostic) =>
+        diagnostic.requirement_id === "png.IHDR.crc" && diagnostic.kind === "integrity",
+    ),
+    `expected a png.IHDR.crc diagnostic, got ${JSON.stringify(report.diagnostics)}`,
+  );
+  return `profile=${report.profile.id}, diagnostics=${report.diagnostics.length}`;
+});
+
 // ---------------------------------------------------------------------------
 // Error mapping checks.
 // ---------------------------------------------------------------------------
@@ -817,6 +858,21 @@ check("conform with an unknown profile throws UnknownProfile", () => {
       profile: "not-a-profile",
     },
     "conform(pdf, not-a-profile)",
+  );
+  return "not-a-profile";
+});
+
+check("conform(png, 'png', 'not-a-profile') throws UnknownProfile", () => {
+  expectError(
+    () => conform(fixture.png, "png", "not-a-profile"),
+    {
+      name: "UnknownProfile",
+      kind: "unknown_profile",
+      class: "UnknownProfile",
+      format: "png",
+      profile: "not-a-profile",
+    },
+    "conform(png, not-a-profile)",
   );
   return "not-a-profile";
 });

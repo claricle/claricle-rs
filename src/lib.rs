@@ -25,8 +25,9 @@
 //! [`conform`] takes the bytes, the source [`Format`], and an optional
 //! profile, and runs the format's Rust conformance lens
 //! (`eikogram_pdf::conform`, `eikogram_cgm::conform`,
-//! `eikogram_ps::conform`, `eikogram_svg::conform`) returning a
-//! diagnostics-v1 [`lens_core::Report`]. A format with no Rust lens answers
+//! `eikogram_ps::conform`, `eikogram_svg::conform`, and the hub's own
+//! [`png_conform`] module) returning a diagnostics-v1
+//! [`lens_core::Report`]. A format with no Rust lens answers
 //! [`Error::NoConformLens`], never a fake pass.
 //!
 //! [`repair`] takes the bytes and the source [`Format`] and applies the
@@ -213,6 +214,8 @@ pub use eikogram_svg::{Document as SvgDocument, Error as SvgError, Profile as Sv
 mod repair;
 pub use repair::{repair, RepairFix, RepairOutcome, REPAIR_MAX_BYTES, SVG_NAMESPACE};
 
+pub mod png_conform;
+
 /// A supported vector/raster/matrix format on the hub's boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Format {
@@ -343,7 +346,10 @@ impl Format {
     /// (composed by [`conform`]).
     #[must_use]
     pub fn has_conform_lens(self) -> bool {
-        matches!(self, Format::Pdf | Format::Cgm | Format::Ps | Format::Svg)
+        matches!(
+            self,
+            Format::Pdf | Format::Cgm | Format::Ps | Format::Svg | Format::Png
+        )
     }
 }
 
@@ -509,7 +515,10 @@ pub fn supports(from: Format, to: Format) -> bool {
 /// `postscript-level-2`, `postscript-level-3`; default resolves the source's
 /// `%%LanguageLevel` header, Level 3 when absent or outside 1..3) and
 /// `eikogram_svg::conform` (profiles `svg_2_secure_static` and its alias
-/// `svg-secure-static`; default `svg_2_secure_static`).
+/// `svg-secure-static`; default `svg_2_secure_static`), and the hub's own
+/// [`png_conform`] lens (profile `png`, aliases `png-1.2` and `png1`;
+/// default `png`; report profile id `png-1.2`; report producer
+/// `claricle`).
 ///
 /// # Errors
 ///
@@ -519,6 +528,9 @@ pub fn supports(from: Format, to: Format) -> bool {
 /// cannot be parsed as `from` (for PostScript, a malformed binary EPS
 /// wrapper; grammar failures are findings in the returned report; for SVG,
 /// malformed XML, invalid UTF-8, a NUL byte or a non-`svg` root element).
+/// PNG never answers [`Error::Decode`]: a non-PNG signature is a finding
+/// in the returned report (`all.signature.unknown`, or
+/// `png.signature.unsupported` for an MNG/JNG datastream).
 pub fn conform(
     bytes: &[u8],
     from: Format,
@@ -567,9 +579,14 @@ pub fn conform(
                 },
             })
         }
+        Format::Png => png_conform::validate(bytes, profile).map_err(|error| match error {
+            png_conform::Error::UnknownProfile { name } => Error::UnknownProfile {
+                format: from,
+                profile: name,
+            },
+        }),
         Format::Emf
         | Format::Wmf
-        | Format::Png
         | Format::Dib
         | Format::Jpeg
         | Format::Webp
@@ -614,9 +631,9 @@ fn conform_profiles(format: Format) -> Vec<&'static str> {
         Format::Cgm => vec![eikogram_cgm::conform::PROFILE_NAME],
         Format::Ps => POSTSCRIPT_PROFILES.to_vec(),
         Format::Svg => eikogram_svg::conform::known_profiles(),
+        Format::Png => png_conform::known_profiles(),
         Format::Emf
         | Format::Wmf
-        | Format::Png
         | Format::Dib
         | Format::Jpeg
         | Format::Webp
@@ -1682,6 +1699,26 @@ mod tests {
         assert!(Format::Ps.has_conform_lens());
         assert!(conform_profiles(Format::Wmf).is_empty());
         assert!(!Format::Wmf.has_conform_lens());
+    }
+
+    #[test]
+    fn png_lens_profiles_are_the_png_12_profile_and_its_aliases() {
+        assert_eq!(conform_profiles(Format::Png), ["png", "png-1.2", "png1"]);
+        assert!(Format::Png.has_conform_lens());
+        assert_eq!(png_conform::PROFILE_ID, "png-1.2");
+        let error = Error::UnknownProfile {
+            format: Format::Png,
+            profile: "pngcheck".to_string(),
+        };
+        let message = error.to_string();
+        assert!(
+            message.contains("unknown profile `pngcheck` for png"),
+            "{message}"
+        );
+        assert!(
+            message.contains("known profiles: png, png-1.2, png1"),
+            "{message}"
+        );
     }
 
     #[test]
