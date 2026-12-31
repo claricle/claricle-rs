@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Use the renamed `eikogram-ps` 0.1.4 crate (was `eikogram-postscript` 0.1.3).
+
 ### Other
 
 - Release

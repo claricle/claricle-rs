@@ -66,7 +66,7 @@ Every ordered vector pair composes `source -> Drawing -> target` through the
 | `emf`  | `eikogram-emf` 0.1.0 | `eikogram-emf` 0.1.0 (`drawing_to_emf`) |
 | `cgm`  | `eikogram-cgm` 0.1.2 (binary and clear-text encodings) | `eikogram-cgm` 0.1.2 |
 | `pdf`  | `eikogram-pdf` 0.1.2 (first page) | `eikogram-pdf` 0.1.2 (`drawing_to_document`, `to_bytes`) |
-| `ps`   | `eikogram-postscript` 0.1.3 (PS/EPS source, first page) | `eikogram-postscript` 0.1.3 (`drawing_to_postscript`) |
+| `ps`   | `eikogram-ps` 0.1.4 (PS/EPS source, first page) | `eikogram-ps` 0.1.4 (`drawing_to_postscript`) |
 
 ### Raster lane (`png`, `dib`)
 
@@ -78,7 +78,7 @@ Every vector source (`svg`, `emf`, `cgm`, `pdf`, `ps`) -> `png` / `dib` composes
 `source -> Drawing -> Surface -> target` through the `eikogram` 0.1.3
 rasterization lane (`eikogram::raster::rasterize`, the `raster` feature) at
 scale 1.0 with a transparent background: the `eikogram-svg`/`eikogram-emf`/
-`eikogram-cgm`/`eikogram-pdf`/`eikogram-postscript` drawing projection, then the
+`eikogram-cgm`/`eikogram-pdf`/`eikogram-ps` drawing projection, then the
 rasterizer, then the `eikopixel-png` / `eikopixel-dib` surface projection.
 Raster -> vector (tracing) has no projection yet and answers
 `Error::Unsupported`.

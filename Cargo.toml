@@ -1,6 +1,6 @@
 [package]
 name = "claricle"
-version = "0.4.2"
+version = "0.4.3"
 edition = "2021"
 license = "BSD-2-Clause"
 repository = "https://github.com/claricle/claricle-rs"
@@ -19,7 +19,7 @@ eikogram-svg = { version = "0.2.2" }
 eikogram-emf = "0.1.0"
 eikogram-cgm = "0.1.2"
 eikogram-pdf = "0.1.2"
-eikogram-postscript = "0.1.3"
+eikogram-ps = "0.1.4"
 # Raster lane: the eikopixel pixel-surface super-model and the published PNG
 # and DIB format models that implement its ToSurface / FromSurface traits.
 eikopixel = "0.1.0"
