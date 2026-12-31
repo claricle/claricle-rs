@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Deterministic SVG repair in the hub: claricle::repair / RepairOutcome /
+  RepairFix implements svg.illegal_character_removed,
+  svg.xml_declaration_position, svg.namespace_declaration_added and
+  viewbox_generation with no-op identity, Error::NoRepair for non-SVG and
+  Decode errors for malformed/oversize input. Exposed as the
+  claricle_repair MCP tool and the claricle-wasm repair export.
+
+### Added
+
 - AVIF, JPEG XL and HEIC raster formats in the hub via eikopixel-avif,
   eikopixel-jxl and eikopixel-heic 0.1.0. Hub matrix is now 17 formats /
   289 ordered pairs (256 supported, 33 unsupported): vector -> raster,
