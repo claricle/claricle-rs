@@ -1,0 +1,48 @@
+//! # claricle-wasm — WebAssembly bindings for the claricle hub
+//!
+//! wasm-bindgen bindings over the [`claricle`] hub: conversion, capability
+//! queries and conformance, callable from JavaScript.
+//!
+//! ## JavaScript surface
+//!
+//! ```js
+//! import init, { convert, supports, formats, conform } from "./pkg/claricle_wasm.js";
+//! await init();
+//!
+//! formats();                 // ["svg","emf","cgm","pdf","ps","png","dib","qr"]
+//! supports("svg", "png");    // true
+//! const { bytes, loss } = convert(inputBytes, "svg", "png");
+//! // bytes: Uint8Array; loss: { faithful, entries: [{ code, detail }] }
+//! const report = conform(pdfBytes, "pdf", "pdfa4"); // diagnostics-v1 report
+//! ```
+//!
+//! `convert` accepts a `Uint8Array` (or any `ArrayBufferView`-like byte
+//! slice) and returns `{ bytes: Uint8Array, loss: { faithful, entries:
+//! [{ code, detail }] } }`. `formats` returns the hub's format names in
+//! canonical order. `supports(from, to)` answers whether the hub converts
+//! that pair. `conform(bytes, format, profile?)` returns the diagnostics-v1
+//! report as a plain JS object (the canonical JSON report parsed).
+//!
+//! ## Error mapping
+//!
+//! Failures throw a JS `Error` with a stable `kind`, a `name`/`class`
+//! matching the claricle-ffi error classes, and the variant's fields:
+//!
+//! | `kind` | `name` | extra fields |
+//! | ------ | ------ | ------------ |
+//! | `unsupported` | `UnsupportedConversion` | `from`, `to` |
+//! | `decode` | `DecodeError` | `format`, `detail` |
+//! | `projection` | `ProjectionError` | `loss` (`{ faithful, entries }`) |
+//! | `serialize` | `SerializeError` | `format`, `detail` |
+//! | `no_conform_lens` | `NoConformLens` | `format` |
+//! | `unknown_profile` | `UnknownProfile` | `format`, `profile` |
+//! | `invalid_format` | `ArgumentError` | `input` |
+//!
+//! ## Crate layout
+//!
+//! [`api`] is the pure-Rust hub surface (native-testable: `cargo test -p
+//! claricle-wasm`); [`wasm`] is the wasm-bindgen export layer that maps it
+//! onto JS values.
+
+pub mod api;
+pub mod wasm;

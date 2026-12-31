@@ -1,0 +1,502 @@
+//! The native-testable hub surface the wasm bindings export.
+//!
+//! Everything JavaScript calls through [`crate::wasm`] is a thin wrapper
+//! over these plain Rust functions: format names are resolved to
+//! [`claricle::Format`], conversions and conformance calls go through the
+//! hub, and failures are mapped to a stable [`WasmError`] whose
+//! `kind`/`class`/fields the wasm layer exposes as a JS `Error`.
+
+use std::fmt;
+
+use claricle::{Format, LossReport};
+use serde::Serialize;
+
+/// The hub's formats in canonical order (the order [`formats`] answers in).
+pub const FORMATS: [Format; 8] = [
+    Format::Svg,
+    Format::Emf,
+    Format::Cgm,
+    Format::Pdf,
+    Format::Ps,
+    Format::Png,
+    Format::Dib,
+    Format::Qr,
+];
+
+/// The format names in canonical order: `["svg", "emf", "cgm", "pdf", "ps",
+/// "png", "dib", "qr"]`.
+#[must_use]
+pub fn formats() -> Vec<&'static str> {
+    FORMATS.iter().map(|format| format.name()).collect()
+}
+
+/// Resolves a format name (`svg`, `emf`, `cgm`, `pdf`, `ps`, `png`, `dib`,
+/// `qr`) to its hub [`Format`]. Matching ignores surrounding whitespace and
+/// case.
+///
+/// # Errors
+///
+/// Returns [`WasmError::InvalidFormat`] for a name that is not a hub format.
+pub fn parse_format(name: &str) -> Result<Format, WasmError> {
+    let normalized = name.trim().to_ascii_lowercase();
+    FORMATS
+        .iter()
+        .copied()
+        .find(|format| format.name() == normalized)
+        .ok_or_else(|| WasmError::InvalidFormat {
+            input: name.to_string(),
+        })
+}
+
+/// One recorded loss as JavaScript receives it: `{ code, detail }`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LossEntryView {
+    /// The stable machine-readable loss code.
+    pub code: String,
+    /// The human-readable loss detail.
+    pub detail: String,
+}
+
+/// The loss report as JavaScript receives it: `{ faithful, entries }`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LossView {
+    /// Whether the conversion lost nothing (then `entries` is empty).
+    pub faithful: bool,
+    /// The recorded losses, in projection order.
+    pub entries: Vec<LossEntryView>,
+}
+
+impl LossView {
+    /// Views a hub [`LossReport`] as the JS-facing shape.
+    #[must_use]
+    pub fn from_report(report: &LossReport) -> Self {
+        Self {
+            faithful: report.is_faithful(),
+            entries: report
+                .entries()
+                .iter()
+                .map(|entry| LossEntryView {
+                    code: entry.code.clone(),
+                    detail: entry.detail.clone(),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// A conversion's result: the converted bytes and the loss report.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConvertOutput {
+    /// The converted bytes.
+    pub bytes: Vec<u8>,
+    /// The projection's loss report.
+    pub loss: LossView,
+}
+
+/// Whether the hub converts `from` to `to`.
+///
+/// # Errors
+///
+/// Returns [`WasmError::InvalidFormat`] when either name is not a hub format.
+pub fn supports(from: &str, to: &str) -> Result<bool, WasmError> {
+    Ok(claricle::supports(parse_format(from)?, parse_format(to)?))
+}
+
+/// Converts `bytes` from format `from` to format `to` through the hub.
+///
+/// # Errors
+///
+/// Returns [`WasmError::InvalidFormat`] for an unknown format name, and the
+/// hub's [`claricle::Error`] variants mapped onto [`WasmError`] otherwise:
+/// unsupported pair, decode failure, projection loss/failure, or serializer
+/// failure.
+pub fn convert(bytes: &[u8], from: &str, to: &str) -> Result<ConvertOutput, WasmError> {
+    let from = parse_format(from)?;
+    let to = parse_format(to)?;
+    let (bytes, loss) = claricle::convert(bytes, from, to).map_err(WasmError::from)?;
+    Ok(ConvertOutput {
+        bytes,
+        loss: LossView::from_report(&loss),
+    })
+}
+
+/// Runs the hub conformance lens for `format` (the lens's default profile
+/// when `profile` is `None`) and returns the diagnostics-v1 report.
+///
+/// # Errors
+///
+/// Returns [`WasmError::InvalidFormat`] for an unknown format name, and the
+/// hub's [`claricle::Error`] variants mapped onto [`WasmError`] otherwise:
+/// `NoConformLens` for a format with no Rust lens, `UnknownProfile` for an
+/// undefined profile, `Decode` for unparseable bytes.
+pub fn conform(
+    bytes: &[u8],
+    format: &str,
+    profile: Option<&str>,
+) -> Result<claricle::lens_core::Report, WasmError> {
+    let format = parse_format(format)?;
+    claricle::conform(bytes, format, profile).map_err(WasmError::from)
+}
+
+/// A failure mapped across the wasm boundary: a hub error or an unknown
+/// format name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WasmError {
+    /// A hub conversion or conformance failure.
+    Hub(claricle::Error),
+    /// A format name that does not name a hub format.
+    InvalidFormat {
+        /// The name as the caller supplied it.
+        input: String,
+    },
+}
+
+impl WasmError {
+    /// Stable machine-readable kind, exposed as the JS `err.kind` property:
+    /// `unsupported`, `decode`, `projection`, `serialize`,
+    /// `no_conform_lens`, `unknown_profile` or `invalid_format`.
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        match self {
+            WasmError::Hub(claricle::Error::Unsupported { .. }) => "unsupported",
+            WasmError::Hub(claricle::Error::Decode { .. }) => "decode",
+            WasmError::Hub(claricle::Error::Projection { .. }) => "projection",
+            WasmError::Hub(claricle::Error::Serialize { .. }) => "serialize",
+            WasmError::Hub(claricle::Error::NoConformLens { .. }) => "no_conform_lens",
+            WasmError::Hub(claricle::Error::UnknownProfile { .. }) => "unknown_profile",
+            WasmError::InvalidFormat { .. } => "invalid_format",
+        }
+    }
+
+    /// The JS error `name` and JSON `class`, matching the claricle-ffi
+    /// error-body classes: `UnsupportedConversion`, `DecodeError`,
+    /// `ProjectionError`, `SerializeError`, `NoConformLens`, `UnknownProfile`
+    /// or `ArgumentError`.
+    #[must_use]
+    pub fn class_name(&self) -> &'static str {
+        match self {
+            WasmError::Hub(claricle::Error::Unsupported { .. }) => "UnsupportedConversion",
+            WasmError::Hub(claricle::Error::Decode { .. }) => "DecodeError",
+            WasmError::Hub(claricle::Error::Projection { .. }) => "ProjectionError",
+            WasmError::Hub(claricle::Error::Serialize { .. }) => "SerializeError",
+            WasmError::Hub(claricle::Error::NoConformLens { .. }) => "NoConformLens",
+            WasmError::Hub(claricle::Error::UnknownProfile { .. }) => "UnknownProfile",
+            WasmError::InvalidFormat { .. } => "ArgumentError",
+        }
+    }
+
+    /// The structured error body (also the properties set on the JS `Error`):
+    /// `class`, `kind`, `message`, and the variant's own fields — `from`/`to`
+    /// for unsupported pairs, `format`/`detail` for decode and serialize
+    /// failures, `loss` (the [`LossView`] object) for a projection failure,
+    /// `format` for a missing lens, `format`/`profile` for an unknown
+    /// profile, and `input` for an unknown format name.
+    #[must_use]
+    pub fn to_json(&self) -> serde_json::Value {
+        let mut body = serde_json::Map::new();
+        body.insert("class".into(), self.class_name().into());
+        body.insert("kind".into(), self.kind().into());
+        body.insert("message".into(), self.to_string().into());
+        match self {
+            WasmError::Hub(claricle::Error::Unsupported { from, to }) => {
+                body.insert("from".into(), from.name().into());
+                body.insert("to".into(), to.name().into());
+            }
+            WasmError::Hub(claricle::Error::Decode { format, detail })
+            | WasmError::Hub(claricle::Error::Serialize { format, detail }) => {
+                body.insert("format".into(), format.name().into());
+                body.insert("detail".into(), detail.clone().into());
+            }
+            WasmError::Hub(claricle::Error::Projection { loss }) => {
+                body.insert(
+                    "loss".into(),
+                    serde_json::to_value(LossView::from_report(loss))
+                        .expect("a loss view always serializes"),
+                );
+            }
+            WasmError::Hub(claricle::Error::NoConformLens { format }) => {
+                body.insert("format".into(), format.name().into());
+            }
+            WasmError::Hub(claricle::Error::UnknownProfile { format, profile }) => {
+                body.insert("format".into(), format.name().into());
+                body.insert("profile".into(), profile.clone().into());
+            }
+            WasmError::InvalidFormat { input } => {
+                body.insert("input".into(), input.clone().into());
+            }
+        }
+        serde_json::Value::Object(body)
+    }
+}
+
+impl fmt::Display for WasmError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            WasmError::Hub(error) => error.fmt(f),
+            WasmError::InvalidFormat { input } => write!(
+                f,
+                "unknown format `{input}`; known formats: {}",
+                formats().join(", ")
+            ),
+        }
+    }
+}
+
+impl std::error::Error for WasmError {}
+
+impl From<claricle::Error> for WasmError {
+    fn from(error: claricle::Error) -> Self {
+        WasmError::Hub(error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A faithful 16x16 SVG: one filled rectangle, no device-space fields
+    /// and no content the rasterizer does not model.
+    const SIMPLE_SVG: &str =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\">\
+<rect width=\"16\" height=\"16\" fill=\"#000000\"/></svg>";
+
+    #[test]
+    fn formats_are_the_hub_formats_in_order() {
+        assert_eq!(
+            formats(),
+            ["svg", "emf", "cgm", "pdf", "ps", "png", "dib", "qr"]
+        );
+    }
+
+    #[test]
+    fn supports_reports_the_conversion_matrix() {
+        assert_eq!(supports("svg", "png"), Ok(true));
+        assert_eq!(supports("svg", "emf"), Ok(true));
+        assert_eq!(supports("qr", "svg"), Ok(true));
+        assert_eq!(supports("png", "dib"), Ok(true));
+        // Same-format pairs are never conversions.
+        assert_eq!(supports("svg", "svg"), Ok(false));
+        // Raster -> vector tracing has no projection yet.
+        assert_eq!(supports("png", "svg"), Ok(false));
+        // Format names are matched case-insensitively.
+        assert_eq!(supports("SVG", " PNG "), Ok(true));
+    }
+
+    #[test]
+    fn unknown_format_names_map_to_invalid_format() {
+        let error = supports("svg", "bmp").expect_err("bmp is not a hub format");
+        assert_eq!(error.kind(), "invalid_format");
+        assert_eq!(error.class_name(), "ArgumentError");
+        let body = error.to_json();
+        assert_eq!(body["class"], "ArgumentError");
+        assert_eq!(body["kind"], "invalid_format");
+        assert_eq!(body["input"], "bmp");
+        assert!(body["message"].as_str().unwrap_or("").contains("bmp"));
+    }
+
+    #[test]
+    fn convert_svg_to_png_returns_bytes_and_a_faithful_loss() {
+        let output = convert(SIMPLE_SVG.as_bytes(), "svg", "png").expect("svg -> png converts");
+        assert!(
+            output.bytes.starts_with(b"\x89PNG\r\n\x1a\n"),
+            "not PNG bytes"
+        );
+        assert!(output.loss.faithful);
+        assert!(output.loss.entries.is_empty());
+        assert_eq!(
+            serde_json::to_value(&output.loss).expect("loss serializes"),
+            serde_json::json!({ "faithful": true, "entries": [] })
+        );
+    }
+
+    #[test]
+    fn convert_svg_to_emf_returns_an_emf_container() {
+        let output = convert(SIMPLE_SVG.as_bytes(), "svg", "emf").expect("svg -> emf converts");
+        assert!(output.bytes.len() > 44);
+        assert_eq!(&output.bytes[..4], &[0x01, 0x00, 0x00, 0x00]);
+        assert_eq!(&output.bytes[40..44], b" EMF");
+        assert!(output.loss.faithful);
+    }
+
+    #[test]
+    fn loss_view_serializes_loud_and_faithful_shapes() {
+        // SVG -> PDF records omitted device paint: a loud, populated report.
+        let output = convert(SIMPLE_SVG.as_bytes(), "svg", "pdf").expect("svg -> pdf converts");
+        assert!(output.bytes.starts_with(b"%PDF-"));
+        assert!(!output.loss.faithful);
+        assert!(!output.loss.entries.is_empty());
+        assert!(output
+            .loss
+            .entries
+            .iter()
+            .any(|entry| entry.code == "run-device-paint" && !entry.detail.is_empty()));
+
+        let body = serde_json::to_value(&output.loss).expect("loss serializes");
+        assert_eq!(body["faithful"], false);
+        let entries = body["entries"].as_array().expect("entries is an array");
+        assert!(!entries.is_empty());
+        for entry in entries {
+            let object = entry.as_object().expect("each entry is an object");
+            assert_eq!(object.len(), 2, "entries carry only code and detail");
+            assert!(object["code"].is_string());
+            assert!(object["detail"].is_string());
+        }
+
+        // A faithful report is the same shape with an empty entries array.
+        let faithful = LossView {
+            faithful: true,
+            entries: Vec::new(),
+        };
+        assert_eq!(
+            serde_json::to_value(faithful).expect("loss serializes"),
+            serde_json::json!({ "faithful": true, "entries": [] })
+        );
+    }
+
+    #[test]
+    fn conversion_errors_map_to_stable_kinds_and_classes() {
+        // Unsupported: same-format pair.
+        let unsupported =
+            convert(SIMPLE_SVG.as_bytes(), "svg", "svg").expect_err("svg -> svg is unsupported");
+        assert_eq!(unsupported.kind(), "unsupported");
+        assert_eq!(unsupported.class_name(), "UnsupportedConversion");
+        let body = unsupported.to_json();
+        assert_eq!(body["class"], "UnsupportedConversion");
+        assert_eq!(body["kind"], "unsupported");
+        assert_eq!(body["from"], "svg");
+        assert_eq!(body["to"], "svg");
+
+        // Decode: bytes that are not a PNG.
+        let decode = convert(b"not a png at all", "png", "dib")
+            .expect_err("garbage PNG input fails to decode");
+        assert_eq!(decode.kind(), "decode");
+        assert_eq!(decode.class_name(), "DecodeError");
+        let body = decode.to_json();
+        assert_eq!(body["class"], "DecodeError");
+        assert_eq!(body["format"], "png");
+        assert!(body["detail"].is_string());
+
+        // Projection: text the rasterizer does not model.
+        let svg_with_text = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\">\
+<text x=\"1\" y=\"10\">hi</text></svg>";
+        let projection = convert(svg_with_text.as_bytes(), "svg", "png")
+            .expect_err("text rasterization is a projection failure");
+        assert_eq!(projection.kind(), "projection");
+        assert_eq!(projection.class_name(), "ProjectionError");
+        let body = projection.to_json();
+        assert_eq!(body["class"], "ProjectionError");
+        assert_eq!(body["loss"]["faithful"], false);
+        assert!(!body["loss"]["entries"]
+            .as_array()
+            .expect("loss entries is an array")
+            .is_empty());
+    }
+
+    /// The smallest PDF document the eikogram-pdf writer serializes: a
+    /// catalog, a pages node and an empty page (the claricle conform test
+    /// fixture).
+    fn plain_pdf() -> Vec<u8> {
+        use eikogram_pdf::model::{Document, Object, Value};
+
+        let mut document = Document {
+            version: Some("1.7".to_string()),
+            ..Document::default()
+        };
+        document.insert(Object::indirect(
+            Value::Dictionary(vec![
+                (Value::name(b"Type"), Value::name(b"Catalog")),
+                (Value::name(b"Pages"), Value::Reference { oid: 2, gen: 0 }),
+            ]),
+            1,
+            0,
+        ));
+        document.insert(Object::indirect(
+            Value::Dictionary(vec![
+                (Value::name(b"Type"), Value::name(b"Pages")),
+                (
+                    Value::name(b"Kids"),
+                    Value::Array(vec![Value::Reference { oid: 3, gen: 0 }]),
+                ),
+                (Value::name(b"Count"), Value::Integer(1)),
+            ]),
+            2,
+            0,
+        ));
+        document.insert(Object::indirect(
+            Value::Dictionary(vec![
+                (Value::name(b"Type"), Value::name(b"Page")),
+                (Value::name(b"Parent"), Value::Reference { oid: 2, gen: 0 }),
+                (
+                    Value::name(b"MediaBox"),
+                    Value::Array(vec![
+                        Value::Integer(0),
+                        Value::Integer(0),
+                        Value::Integer(612),
+                        Value::Integer(792),
+                    ]),
+                ),
+                (Value::name(b"Resources"), Value::Dictionary(vec![])),
+            ]),
+            3,
+            0,
+        ));
+        document.trailer = Some(Value::Dictionary(vec![(
+            Value::name(b"Root"),
+            Value::Reference { oid: 1, gen: 0 },
+        )]));
+        eikogram_pdf::to_bytes(&document)
+    }
+
+    #[test]
+    fn conform_on_a_small_pdf_returns_a_diagnostics_v1_report() {
+        let pdf = plain_pdf();
+        let report = conform(&pdf, "pdf", None).expect("the structural PDF lens runs");
+        assert_eq!(report.schema_version, 1);
+        assert_eq!(report.profile.id, "structural");
+        assert!(report.is_valid());
+        assert!(report.diagnostics().is_empty());
+
+        let report = conform(&pdf, "pdf", Some("pdfa4")).expect("the pdfa4 lens runs");
+        assert_eq!(report.profile.id, "pdf-a-4");
+        assert!(!report.is_valid());
+        let codes: Vec<&str> = report
+            .diagnostics()
+            .iter()
+            .map(|diagnostic| diagnostic.code.as_str())
+            .collect();
+        assert!(codes.contains(&"PDFA4-001"), "{codes:?}");
+
+        let wire: serde_json::Value =
+            serde_json::from_str(&report.to_json()).expect("the report is diagnostics-v1 JSON");
+        assert_eq!(wire["schema_version"], 1);
+        assert!(wire["diagnostics"].is_array());
+        assert!(wire["summary"]["errors"].is_number());
+    }
+
+    #[test]
+    fn conform_errors_map_to_lens_kinds_and_classes() {
+        // A format with no Rust conform lens.
+        let lens = conform(SIMPLE_SVG.as_bytes(), "svg", None).expect_err("svg has no Rust lens");
+        assert_eq!(lens.kind(), "no_conform_lens");
+        assert_eq!(lens.class_name(), "NoConformLens");
+        let body = lens.to_json();
+        assert_eq!(body["class"], "NoConformLens");
+        assert_eq!(body["format"], "svg");
+
+        // An undefined profile for a lens-backed format.
+        let profile = conform(&plain_pdf(), "pdf", Some("not-a-profile"))
+            .expect_err("an unknown profile is rejected");
+        assert_eq!(profile.kind(), "unknown_profile");
+        assert_eq!(profile.class_name(), "UnknownProfile");
+        let body = profile.to_json();
+        assert_eq!(body["class"], "UnknownProfile");
+        assert_eq!(body["format"], "pdf");
+        assert_eq!(body["profile"], "not-a-profile");
+
+        // Unparseable bytes fail as a decode error.
+        let decode = conform(b"not a pdf", "pdf", None).expect_err("garbage PDF input fails");
+        assert_eq!(decode.kind(), "decode");
+        assert_eq!(decode.class_name(), "DecodeError");
+        assert_eq!(decode.to_json()["format"], "pdf");
+    }
+}
