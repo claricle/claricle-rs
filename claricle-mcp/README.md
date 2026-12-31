@@ -18,7 +18,8 @@ the tool surface) and a binary (`claricle-mcp`, the stdio server).
 | `claricle_conform` | `{ bytes_base64, format, profile? }` | diagnostics-v1 report JSON |
 
 * Format names are `svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`, `dib`,
-  `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `qr`, matched case-insensitively.
+  `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`, `heic`, `qr`, matched
+  case-insensitively.
   `wmf` is a source-only vector format: the hub converts it to every other
   format, and every pair targeting `wmf` is unsupported.
 * `bytes_base64` is standard base64 (RFC 4648, with or without padding).

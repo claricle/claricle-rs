@@ -1,7 +1,7 @@
 # claricle conversion-matrix ledger (schema v1)
-# One tab-separated row per ordered format pair (196 rows).
+# One tab-separated row per ordered format pair (289 rows).
 #   from, to       format names (svg, emf, cgm, pdf, ps, wmf, png, dib,
-#                  jpeg, webp, tiff, gif, bmp, qr)
+#                  jpeg, webp, tiff, gif, bmp, avif, jxl, heic, qr)
 #   status         supported | unsupported
 #   lane           vector | raster | matrix (- when unsupported)
 #   projection     drawing->drawing | drawing->surface | surface->drawing |
@@ -25,6 +25,9 @@
 #   rect-tiff       8x6 uncompressed TIFF encoded from the red-rectangle surface
 #   rect-gif        8x6 GIF encoded from the red-rectangle surface
 #   rect-bmp        8x6 BMP encoded from the red-rectangle surface
+#   rect-avif       8x6 AVIF encoded from the red-rectangle surface
+#   rect-jxl        8x6 JPEG XL encoded from the red-rectangle surface
+#   rect-heic       8x6 HEIC encoded from the red-rectangle surface
 #   hello-world-qr  canonical QR bytes for "HELLO WORLD"
 from	to	status	lane	projection	reason	fixture	outcome	loss_codes
 svg	svg	unsupported	-	-	same-format	-	-	-
@@ -40,6 +43,9 @@ svg	webp	supported	raster	drawing->surface	-	simple-svg	faithful	-
 svg	tiff	supported	raster	drawing->surface	-	simple-svg	faithful	-
 svg	gif	supported	raster	drawing->surface	-	simple-svg	faithful	-
 svg	bmp	supported	raster	drawing->surface	-	simple-svg	faithful	-
+svg	avif	supported	raster	drawing->surface	-	simple-svg	lossy	lossy_compression
+svg	jxl	supported	raster	drawing->surface	-	simple-svg	faithful	-
+svg	heic	supported	raster	drawing->surface	-	simple-svg	lossy	chroma_subsampling,lossy_compression
 svg	qr	supported	matrix	drawing->matrix	-	simple-svg	refused	quiet-zone
 emf	svg	supported	vector	drawing->drawing	-	polygon-emf	faithful	-
 emf	emf	unsupported	-	-	same-format	-	-	-
@@ -54,6 +60,9 @@ emf	webp	supported	raster	drawing->surface	-	polygon-emf	faithful	-
 emf	tiff	supported	raster	drawing->surface	-	polygon-emf	faithful	-
 emf	gif	supported	raster	drawing->surface	-	polygon-emf	lossy	alpha_binarized
 emf	bmp	supported	raster	drawing->surface	-	polygon-emf	faithful	-
+emf	avif	supported	raster	drawing->surface	-	polygon-emf	lossy	lossy_compression
+emf	jxl	supported	raster	drawing->surface	-	polygon-emf	faithful	-
+emf	heic	supported	raster	drawing->surface	-	polygon-emf	lossy	chroma_subsampling,lossy_compression
 emf	qr	supported	matrix	drawing->matrix	-	polygon-emf	refused	empty-matrix
 cgm	svg	supported	vector	drawing->drawing	-	polygon-cgm	faithful	-
 cgm	emf	supported	vector	drawing->drawing	-	polygon-cgm	faithful	-
@@ -68,6 +77,9 @@ cgm	webp	supported	raster	drawing->surface	-	polygon-cgm	faithful	-
 cgm	tiff	supported	raster	drawing->surface	-	polygon-cgm	faithful	-
 cgm	gif	supported	raster	drawing->surface	-	polygon-cgm	faithful	-
 cgm	bmp	supported	raster	drawing->surface	-	polygon-cgm	faithful	-
+cgm	avif	supported	raster	drawing->surface	-	polygon-cgm	lossy	lossy_compression
+cgm	jxl	supported	raster	drawing->surface	-	polygon-cgm	faithful	-
+cgm	heic	supported	raster	drawing->surface	-	polygon-cgm	lossy	chroma_subsampling,lossy_compression
 cgm	qr	supported	matrix	drawing->matrix	-	polygon-cgm	refused	empty-matrix
 pdf	svg	supported	vector	drawing->drawing	-	polygon-pdf	faithful	-
 pdf	emf	supported	vector	drawing->drawing	-	polygon-pdf	faithful	-
@@ -82,6 +94,9 @@ pdf	webp	supported	raster	drawing->surface	-	polygon-pdf	faithful	-
 pdf	tiff	supported	raster	drawing->surface	-	polygon-pdf	faithful	-
 pdf	gif	supported	raster	drawing->surface	-	polygon-pdf	faithful	-
 pdf	bmp	supported	raster	drawing->surface	-	polygon-pdf	faithful	-
+pdf	avif	supported	raster	drawing->surface	-	polygon-pdf	lossy	lossy_compression
+pdf	jxl	supported	raster	drawing->surface	-	polygon-pdf	faithful	-
+pdf	heic	supported	raster	drawing->surface	-	polygon-pdf	lossy	chroma_subsampling,lossy_compression
 pdf	qr	supported	matrix	drawing->matrix	-	polygon-pdf	refused	empty-matrix
 ps	svg	supported	vector	drawing->drawing	-	simple-ps	faithful	-
 ps	emf	supported	vector	drawing->drawing	-	simple-ps	faithful	-
@@ -96,6 +111,9 @@ ps	webp	supported	raster	drawing->surface	-	simple-ps	faithful	-
 ps	tiff	supported	raster	drawing->surface	-	simple-ps	faithful	-
 ps	gif	supported	raster	drawing->surface	-	simple-ps	faithful	-
 ps	bmp	supported	raster	drawing->surface	-	simple-ps	faithful	-
+ps	avif	supported	raster	drawing->surface	-	simple-ps	lossy	lossy_compression
+ps	jxl	supported	raster	drawing->surface	-	simple-ps	faithful	-
+ps	heic	supported	raster	drawing->surface	-	simple-ps	lossy	chroma_subsampling,lossy_compression
 ps	qr	supported	matrix	drawing->matrix	-	simple-ps	refused	empty-matrix
 wmf	svg	supported	vector	drawing->drawing	-	rect-wmf	faithful	-
 wmf	emf	supported	vector	drawing->drawing	-	rect-wmf	faithful	-
@@ -110,6 +128,9 @@ wmf	webp	supported	raster	drawing->surface	-	rect-wmf	faithful	-
 wmf	tiff	supported	raster	drawing->surface	-	rect-wmf	faithful	-
 wmf	gif	supported	raster	drawing->surface	-	rect-wmf	faithful	-
 wmf	bmp	supported	raster	drawing->surface	-	rect-wmf	faithful	-
+wmf	avif	supported	raster	drawing->surface	-	rect-wmf	lossy	lossy_compression
+wmf	jxl	supported	raster	drawing->surface	-	rect-wmf	faithful	-
+wmf	heic	supported	raster	drawing->surface	-	rect-wmf	lossy	chroma_subsampling,lossy_compression
 wmf	qr	supported	matrix	drawing->matrix	-	rect-wmf	refused	empty-matrix
 png	svg	supported	raster	surface->drawing	-	rect-png	faithful	-
 png	emf	supported	raster	surface->drawing	-	rect-png	faithful	-
@@ -124,6 +145,9 @@ png	webp	supported	raster	surface->surface	-	rect-png	faithful	-
 png	tiff	supported	raster	surface->surface	-	rect-png	faithful	-
 png	gif	supported	raster	surface->surface	-	rect-png	faithful	-
 png	bmp	supported	raster	surface->surface	-	rect-png	faithful	-
+png	avif	supported	raster	surface->surface	-	rect-png	lossy	lossy_compression
+png	jxl	supported	raster	surface->surface	-	rect-png	faithful	-
+png	heic	supported	raster	surface->surface	-	rect-png	lossy	chroma_subsampling,lossy_compression
 png	qr	supported	matrix	surface->matrix	-	rect-png	refused	module-size
 dib	svg	supported	raster	surface->drawing	-	rect-dib	faithful	-
 dib	emf	supported	raster	surface->drawing	-	rect-dib	faithful	-
@@ -138,6 +162,9 @@ dib	webp	supported	raster	surface->surface	-	rect-dib	faithful	-
 dib	tiff	supported	raster	surface->surface	-	rect-dib	faithful	-
 dib	gif	supported	raster	surface->surface	-	rect-dib	faithful	-
 dib	bmp	supported	raster	surface->surface	-	rect-dib	faithful	-
+dib	avif	supported	raster	surface->surface	-	rect-dib	lossy	lossy_compression
+dib	jxl	supported	raster	surface->surface	-	rect-dib	faithful	-
+dib	heic	supported	raster	surface->surface	-	rect-dib	lossy	chroma_subsampling,lossy_compression
 dib	qr	supported	matrix	surface->matrix	-	rect-dib	refused	module-size
 jpeg	svg	supported	raster	surface->drawing	-	rect-jpeg	lossy	chroma_subsampling,lossy_compression
 jpeg	emf	supported	raster	surface->drawing	-	rect-jpeg	lossy	chroma_subsampling,lossy_compression
@@ -152,6 +179,9 @@ jpeg	webp	supported	raster	surface->surface	-	rect-jpeg	lossy	chroma_subsampling
 jpeg	tiff	supported	raster	surface->surface	-	rect-jpeg	lossy	chroma_subsampling,lossy_compression
 jpeg	gif	supported	raster	surface->surface	-	rect-jpeg	lossy	chroma_subsampling,lossy_compression
 jpeg	bmp	supported	raster	surface->surface	-	rect-jpeg	lossy	chroma_subsampling,lossy_compression
+jpeg	avif	supported	raster	surface->surface	-	rect-jpeg	lossy	chroma_subsampling,lossy_compression
+jpeg	jxl	supported	raster	surface->surface	-	rect-jpeg	lossy	chroma_subsampling,lossy_compression
+jpeg	heic	supported	raster	surface->surface	-	rect-jpeg	lossy	chroma_subsampling,lossy_compression
 jpeg	qr	supported	matrix	surface->matrix	-	rect-jpeg	refused	module-size
 webp	svg	supported	raster	surface->drawing	-	rect-webp	faithful	-
 webp	emf	supported	raster	surface->drawing	-	rect-webp	faithful	-
@@ -166,6 +196,9 @@ webp	webp	unsupported	-	-	same-format	-	-	-
 webp	tiff	supported	raster	surface->surface	-	rect-webp	faithful	-
 webp	gif	supported	raster	surface->surface	-	rect-webp	faithful	-
 webp	bmp	supported	raster	surface->surface	-	rect-webp	faithful	-
+webp	avif	supported	raster	surface->surface	-	rect-webp	lossy	lossy_compression
+webp	jxl	supported	raster	surface->surface	-	rect-webp	faithful	-
+webp	heic	supported	raster	surface->surface	-	rect-webp	lossy	chroma_subsampling,lossy_compression
 webp	qr	supported	matrix	surface->matrix	-	rect-webp	refused	module-size
 tiff	svg	supported	raster	surface->drawing	-	rect-tiff	faithful	-
 tiff	emf	supported	raster	surface->drawing	-	rect-tiff	faithful	-
@@ -180,6 +213,9 @@ tiff	webp	supported	raster	surface->surface	-	rect-tiff	faithful	-
 tiff	tiff	unsupported	-	-	same-format	-	-	-
 tiff	gif	supported	raster	surface->surface	-	rect-tiff	faithful	-
 tiff	bmp	supported	raster	surface->surface	-	rect-tiff	faithful	-
+tiff	avif	supported	raster	surface->surface	-	rect-tiff	lossy	lossy_compression
+tiff	jxl	supported	raster	surface->surface	-	rect-tiff	faithful	-
+tiff	heic	supported	raster	surface->surface	-	rect-tiff	lossy	chroma_subsampling,lossy_compression
 tiff	qr	supported	matrix	surface->matrix	-	rect-tiff	refused	module-size
 gif	svg	supported	raster	surface->drawing	-	rect-gif	faithful	-
 gif	emf	supported	raster	surface->drawing	-	rect-gif	faithful	-
@@ -194,6 +230,9 @@ gif	webp	supported	raster	surface->surface	-	rect-gif	faithful	-
 gif	tiff	supported	raster	surface->surface	-	rect-gif	faithful	-
 gif	gif	unsupported	-	-	same-format	-	-	-
 gif	bmp	supported	raster	surface->surface	-	rect-gif	faithful	-
+gif	avif	supported	raster	surface->surface	-	rect-gif	lossy	lossy_compression
+gif	jxl	supported	raster	surface->surface	-	rect-gif	faithful	-
+gif	heic	supported	raster	surface->surface	-	rect-gif	lossy	chroma_subsampling,lossy_compression
 gif	qr	supported	matrix	surface->matrix	-	rect-gif	refused	module-size
 bmp	svg	supported	raster	surface->drawing	-	rect-bmp	faithful	-
 bmp	emf	supported	raster	surface->drawing	-	rect-bmp	faithful	-
@@ -208,7 +247,61 @@ bmp	webp	supported	raster	surface->surface	-	rect-bmp	faithful	-
 bmp	tiff	supported	raster	surface->surface	-	rect-bmp	faithful	-
 bmp	gif	supported	raster	surface->surface	-	rect-bmp	faithful	-
 bmp	bmp	unsupported	-	-	same-format	-	-	-
+bmp	avif	supported	raster	surface->surface	-	rect-bmp	lossy	lossy_compression
+bmp	jxl	supported	raster	surface->surface	-	rect-bmp	faithful	-
+bmp	heic	supported	raster	surface->surface	-	rect-bmp	lossy	chroma_subsampling,lossy_compression
 bmp	qr	supported	matrix	surface->matrix	-	rect-bmp	refused	module-size
+avif	svg	supported	raster	surface->drawing	-	rect-avif	lossy	lossy_compression,partial-alpha
+avif	emf	supported	raster	surface->drawing	-	rect-avif	lossy	lossy_compression,partial-alpha
+avif	cgm	supported	raster	surface->drawing	-	rect-avif	lossy	lossy_compression,partial-alpha
+avif	pdf	supported	raster	surface->drawing	-	rect-avif	lossy	lossy_compression,partial-alpha
+avif	ps	supported	raster	surface->drawing	-	rect-avif	lossy	lossy_compression,partial-alpha
+avif	wmf	unsupported	-	-	no-projection	-	-	-
+avif	png	supported	raster	surface->surface	-	rect-avif	lossy	lossy_compression
+avif	dib	supported	raster	surface->surface	-	rect-avif	lossy	lossy_compression
+avif	jpeg	supported	raster	surface->surface	-	rect-avif	lossy	alpha_dropped,chroma_subsampling,lossy_compression
+avif	webp	supported	raster	surface->surface	-	rect-avif	lossy	lossy_compression
+avif	tiff	supported	raster	surface->surface	-	rect-avif	lossy	lossy_compression
+avif	gif	supported	raster	surface->surface	-	rect-avif	lossy	alpha_binarized,lossy_compression
+avif	bmp	supported	raster	surface->surface	-	rect-avif	lossy	lossy_compression
+avif	avif	unsupported	-	-	same-format	-	-	-
+avif	jxl	supported	raster	surface->surface	-	rect-avif	lossy	lossy_compression
+avif	heic	supported	raster	surface->surface	-	rect-avif	lossy	chroma_subsampling,lossy_compression
+avif	qr	supported	matrix	surface->matrix	-	rect-avif	refused	module-size
+jxl	svg	supported	raster	surface->drawing	-	rect-jxl	faithful	-
+jxl	emf	supported	raster	surface->drawing	-	rect-jxl	faithful	-
+jxl	cgm	supported	raster	surface->drawing	-	rect-jxl	faithful	-
+jxl	pdf	supported	raster	surface->drawing	-	rect-jxl	faithful	-
+jxl	ps	supported	raster	surface->drawing	-	rect-jxl	faithful	-
+jxl	wmf	unsupported	-	-	no-projection	-	-	-
+jxl	png	supported	raster	surface->surface	-	rect-jxl	faithful	-
+jxl	dib	supported	raster	surface->surface	-	rect-jxl	faithful	-
+jxl	jpeg	supported	raster	surface->surface	-	rect-jxl	lossy	alpha_dropped,chroma_subsampling,lossy_compression
+jxl	webp	supported	raster	surface->surface	-	rect-jxl	faithful	-
+jxl	tiff	supported	raster	surface->surface	-	rect-jxl	faithful	-
+jxl	gif	supported	raster	surface->surface	-	rect-jxl	faithful	-
+jxl	bmp	supported	raster	surface->surface	-	rect-jxl	faithful	-
+jxl	avif	supported	raster	surface->surface	-	rect-jxl	lossy	lossy_compression
+jxl	jxl	unsupported	-	-	same-format	-	-	-
+jxl	heic	supported	raster	surface->surface	-	rect-jxl	lossy	chroma_subsampling,lossy_compression
+jxl	qr	supported	matrix	surface->matrix	-	rect-jxl	refused	module-size
+heic	svg	supported	raster	surface->drawing	-	rect-heic	lossy	lossy_compression,partial-alpha
+heic	emf	supported	raster	surface->drawing	-	rect-heic	lossy	lossy_compression,partial-alpha
+heic	cgm	supported	raster	surface->drawing	-	rect-heic	lossy	lossy_compression,partial-alpha
+heic	pdf	supported	raster	surface->drawing	-	rect-heic	lossy	lossy_compression,partial-alpha
+heic	ps	supported	raster	surface->drawing	-	rect-heic	lossy	lossy_compression,partial-alpha
+heic	wmf	unsupported	-	-	no-projection	-	-	-
+heic	png	supported	raster	surface->surface	-	rect-heic	lossy	lossy_compression
+heic	dib	supported	raster	surface->surface	-	rect-heic	lossy	lossy_compression
+heic	jpeg	supported	raster	surface->surface	-	rect-heic	lossy	alpha_dropped,chroma_subsampling,lossy_compression
+heic	webp	supported	raster	surface->surface	-	rect-heic	lossy	lossy_compression
+heic	tiff	supported	raster	surface->surface	-	rect-heic	lossy	lossy_compression
+heic	gif	supported	raster	surface->surface	-	rect-heic	lossy	alpha_binarized,lossy_compression
+heic	bmp	supported	raster	surface->surface	-	rect-heic	lossy	lossy_compression
+heic	avif	supported	raster	surface->surface	-	rect-heic	lossy	lossy_compression
+heic	jxl	supported	raster	surface->surface	-	rect-heic	lossy	lossy_compression
+heic	heic	unsupported	-	-	same-format	-	-	-
+heic	qr	supported	matrix	surface->matrix	-	rect-heic	refused	module-size
 qr	svg	supported	matrix	matrix->drawing	-	hello-world-qr	faithful	-
 qr	emf	supported	matrix	matrix->drawing	-	hello-world-qr	faithful	-
 qr	cgm	supported	matrix	matrix->drawing	-	hello-world-qr	faithful	-
@@ -222,4 +315,7 @@ qr	webp	supported	matrix	matrix->surface	-	hello-world-qr	faithful	-
 qr	tiff	supported	matrix	matrix->surface	-	hello-world-qr	faithful	-
 qr	gif	supported	matrix	matrix->surface	-	hello-world-qr	faithful	-
 qr	bmp	supported	matrix	matrix->surface	-	hello-world-qr	faithful	-
+qr	avif	supported	matrix	matrix->surface	-	hello-world-qr	lossy	lossy_compression
+qr	jxl	supported	matrix	matrix->surface	-	hello-world-qr	faithful	-
+qr	heic	supported	matrix	matrix->surface	-	hello-world-qr	lossy	chroma_subsampling,lossy_compression
 qr	qr	unsupported	-	-	same-format	-	-	-

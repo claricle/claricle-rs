@@ -1,7 +1,7 @@
 //! The conversion coverage gate (claricle/claricle#193).
 //!
 //! `tests/fixtures/conversion-matrix.tsv` is the deterministic conversion
-//! ledger: one row for every ordered [`Format`] pair (all 196, including the
+//! ledger: one row for every ordered [`Format`] pair (all 289, including the
 //! same-format `unsupported` rows and the source-only WMF target rows)
 //! recording the lane and projection the pair composes through, the canonical
 //! source fixture its evidence uses, and the measured outcome (`faithful`,
@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use claricle::{convert, supports, Error, Format, LossReport};
 use eikomatrix_qr::{encode, PngOptions};
 
-const FORMATS: [Format; 14] = [
+const FORMATS: [Format; 17] = [
     Format::Svg,
     Format::Emf,
     Format::Cgm,
@@ -33,6 +33,9 @@ const FORMATS: [Format; 14] = [
     Format::Tiff,
     Format::Gif,
     Format::Bmp,
+    Format::Avif,
+    Format::Jxl,
+    Format::Heic,
     Format::Qr,
 ];
 
@@ -234,6 +237,24 @@ fn rect_bmp_fixture() -> Vec<u8> {
         .0
 }
 
+fn rect_avif_fixture() -> Vec<u8> {
+    eikopixel_avif::encode(&rect_surface(), &eikopixel_avif::EncodeOptions::default())
+        .expect("rectangle AVIF encodes")
+        .0
+}
+
+fn rect_jxl_fixture() -> Vec<u8> {
+    eikopixel_jxl::encode(&rect_surface(), &eikopixel_jxl::EncodeOptions::default())
+        .expect("rectangle JPEG XL encodes")
+        .0
+}
+
+fn rect_heic_fixture() -> Vec<u8> {
+    eikopixel_heic::encode(&rect_surface(), &eikopixel_heic::EncodeOptions::default())
+        .expect("rectangle HEIC encodes")
+        .0
+}
+
 /// The canonical QR symbol bytes for "HELLO WORLD".
 fn qr_fixture() -> Vec<u8> {
     let matrix = encode("HELLO WORLD").expect("QR fixture encodes");
@@ -258,6 +279,9 @@ fn canonical_fixture_name(format: Format) -> &'static str {
         Format::Tiff => "rect-tiff",
         Format::Gif => "rect-gif",
         Format::Bmp => "rect-bmp",
+        Format::Avif => "rect-avif",
+        Format::Jxl => "rect-jxl",
+        Format::Heic => "rect-heic",
         Format::Qr => "hello-world-qr",
     }
 }
@@ -277,6 +301,9 @@ fn canonical_fixture(format: Format) -> Vec<u8> {
         Format::Tiff => rect_tiff_fixture(),
         Format::Gif => rect_gif_fixture(),
         Format::Bmp => rect_bmp_fixture(),
+        Format::Avif => rect_avif_fixture(),
+        Format::Jxl => rect_jxl_fixture(),
+        Format::Heic => rect_heic_fixture(),
         Format::Qr => qr_fixture(),
     }
 }
@@ -510,9 +537,9 @@ fn measure_result(
 fn generate_ledger() -> String {
     let mut out = String::new();
     out.push_str("# claricle conversion-matrix ledger (schema v1)\n");
-    out.push_str("# One tab-separated row per ordered format pair (196 rows).\n");
+    out.push_str("# One tab-separated row per ordered format pair (289 rows).\n");
     out.push_str("#   from, to       format names (svg, emf, cgm, pdf, ps, wmf, png, dib,\n");
-    out.push_str("#                  jpeg, webp, tiff, gif, bmp, qr)\n");
+    out.push_str("#                  jpeg, webp, tiff, gif, bmp, avif, jxl, heic, qr)\n");
     out.push_str("#   status         supported | unsupported\n");
     out.push_str("#   lane           vector | raster | matrix (- when unsupported)\n");
     out.push_str("#   projection     drawing->drawing | drawing->surface | surface->drawing |\n");
@@ -540,6 +567,9 @@ fn generate_ledger() -> String {
     );
     out.push_str("#   rect-gif        8x6 GIF encoded from the red-rectangle surface\n");
     out.push_str("#   rect-bmp        8x6 BMP encoded from the red-rectangle surface\n");
+    out.push_str("#   rect-avif       8x6 AVIF encoded from the red-rectangle surface\n");
+    out.push_str("#   rect-jxl        8x6 JPEG XL encoded from the red-rectangle surface\n");
+    out.push_str("#   rect-heic       8x6 HEIC encoded from the red-rectangle surface\n");
     out.push_str("#   hello-world-qr  canonical QR bytes for \"HELLO WORLD\"\n");
     out.push_str(LEDGER_HEADER);
     out.push('\n');

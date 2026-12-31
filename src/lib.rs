@@ -14,7 +14,7 @@
 //! eikogram -> eikogram::raster -> eikopixel    (vector -> rasterization)
 //! eikopixel -> eikogram::tracing -> eikogram   (raster -> vector tracing)
 //! eikopixel-png <-> eikopixel <-> eikopixel-dib (PNG <-> DIB raster lane)
-//! eikopixel-jpeg/webp/tiff/gif/bmp -> eikopixel (codec raster lane)
+//! eikopixel-jpeg/webp/tiff/gif/bmp/avif/jxl/heic -> eikopixel (codec raster lane)
 //! eikomatrix-qr -> eikomatrix -> eikogram / eikopixel (QR lane)
 //! ```
 //!
@@ -39,22 +39,25 @@
 //! (`ToMatrix` / `FromMatrix`) and the QR projections onto the drawing and
 //! surface super-models.
 //!
-//! | from \ to | `svg` | `emf` | `cgm` | `pdf` | `ps` | `wmf` | `png` | `dib` | `jpeg` | `webp` | `tiff` | `gif` | `bmp` | `qr` |
-//! |-----------|-------|-------|-------|-------|------|-------|-------|-------|--------|--------|--------|-------|-------|------|
-//! | `svg`     | —     | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES  |
-//! | `emf`     | YES   | —     | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES  |
-//! | `cgm`     | YES   | YES   | —     | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES  |
-//! | `pdf`     | YES   | YES   | YES   | —     | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES  |
-//! | `ps`      | YES   | YES   | YES   | YES   | —    | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES  |
-//! | `wmf`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES  |
-//! | `png`     | YES   | YES   | YES   | YES   | YES  | —     | —     | YES   | YES    | YES    | YES    | YES   | YES   | YES  |
-//! | `dib`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | —     | YES    | YES    | YES    | YES   | YES   | YES  |
-//! | `jpeg`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | —      | YES    | YES    | YES   | YES   | YES  |
-//! | `webp`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | —      | YES    | YES   | YES   | YES  |
-//! | `tiff`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | —      | YES   | YES   | YES  |
-//! | `gif`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | —     | YES   | YES  |
-//! | `bmp`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | —     | YES  |
-//! | `qr`      | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | —    |
+//! | from \ to | `svg` | `emf` | `cgm` | `pdf` | `ps` | `wmf` | `png` | `dib` | `jpeg` | `webp` | `tiff` | `gif` | `bmp` | `avif` | `jxl` | `heic` | `qr` |
+//! |-----------|-------|-------|-------|-------|------|-------|-------|-------|--------|--------|--------|-------|-------|--------|-------|--------|------|
+//! | `svg`     | —     | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
+//! | `emf`     | YES   | —     | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
+//! | `cgm`     | YES   | YES   | —     | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
+//! | `pdf`     | YES   | YES   | YES   | —     | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
+//! | `ps`      | YES   | YES   | YES   | YES   | —    | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
+//! | `wmf`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
+//! | `png`     | YES   | YES   | YES   | YES   | YES  | —     | —     | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
+//! | `dib`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | —     | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
+//! | `jpeg`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | —      | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
+//! | `webp`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | —      | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
+//! | `tiff`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | —      | YES   | YES   | YES    | YES   | YES    | YES  |
+//! | `gif`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | —     | YES   | YES    | YES   | YES    | YES  |
+//! | `bmp`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | —     | YES    | YES   | YES    | YES  |
+//! | `avif`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | —      | YES   | YES    | YES  |
+//! | `jxl`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | —      | YES    | YES  |
+//! | `heic`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | —     | YES  |
+//! | `qr`      | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES   | —    |
 //!
 //! * **Vector (`Svg`, `Emf`, `Cgm`, `Pdf`, `Ps`, `Wmf`)** — every ordered pair
 //!   composes `source -> Drawing -> target`: SVG through the `eikogram-svg`
@@ -67,14 +70,18 @@
 //!   `eikogram_emf::eikogram::wmf::playback`), and the hub has no WMF writer,
 //!   so every pair targeting `wmf` answers [`Error::Unsupported`]. CGM input
 //!   accepts both the binary and the clear-text encodings.
-//! * **Raster (`Png`, `Dib`, `Jpeg`, `Webp`, `Tiff`, `Gif`, `Bmp`)** — the
-//!   hub's raster surface is the `eikopixel` 0.2 [`Surface`](eikopixel::Surface).
-//!   The five published codec crates — `eikopixel-jpeg` 0.1.0,
-//!   `eikopixel-webp` 0.1.0, `eikopixel-tiff` 0.1.0, `eikopixel-gif` 0.1.0 and
-//!   `eikopixel-bmp` 0.1.0 — decode to and encode from it with
-//!   `EncodeOptions::default()` (JPEG quality 85 with 4:2:0 chroma
-//!   subsampling, WebP lossless, TIFF uncompressed), and their decode/encode
-//!   `LossReport`s compose into the hub's report. `Png` and `Dib` still
+//! * **Raster (`Png`, `Dib`, `Jpeg`, `Webp`, `Tiff`, `Gif`, `Bmp`, `Avif`,
+//!   `Jxl`, `Heic`)** — the hub's raster surface is the `eikopixel` 0.2
+//!   [`Surface`](eikopixel::Surface). The eight published codec crates —
+//!   `eikopixel-jpeg` 0.1.0, `eikopixel-webp` 0.1.0, `eikopixel-tiff` 0.1.0,
+//!   `eikopixel-gif` 0.1.0, `eikopixel-bmp` 0.1.0, `eikopixel-avif` 0.1.0,
+//!   `eikopixel-jxl` 0.1.0 and `eikopixel-heic` 0.1.0 — decode to and encode
+//!   from it with `EncodeOptions::default()` (JPEG quality 85 with 4:2:0
+//!   chroma subsampling, WebP lossless, TIFF uncompressed, GIF/BMP defaults,
+//!   AVIF lossy quality 80 at speed 6 with alpha quality 80, JPEG XL
+//!   lossless at distance 0 with effort 2, and HEIC lossy quality 80 in
+//!   YCbCr 4:2:0 at medium speed), and their decode/encode `LossReport`s
+//!   compose into the hub's report. `Png` and `Dib` still
 //!   project through the `eikopixel-png` 0.2.0 and `eikopixel-dib` 0.1.0
 //!   models on the `eikopixel` 0.1 line (as do `eikogram` and
 //!   `eikomatrix-qr`); the hub bridges the two surface models at that
@@ -165,8 +172,9 @@
 //!   (text runs, embedded images, pattern and hatch fills, `clip-from-path`)
 //!   answers the rasterizer's loss code (`text`, `image`, `pattern-fill`,
 //!   `hatch-fill`, `clip-from-path`);
-//! * the raster codec formats (`jpeg`, `webp`, `tiff`, `gif`, `bmp`) — the
-//!   codec crates' stable loss codes compose into the hub report:
+//! * the raster codec formats (`jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`,
+//!   `jxl`, `heic`) — the codec crates' stable loss codes compose into the
+//!   hub report:
 //!   `lossy_compression`, `alpha_dropped`, `chroma_subsampling`,
 //!   `metadata_dropped`, `bit_depth_reduced`, `animation_first_frame_only`,
 //!   `multi_page_first_page_only`, `associated_alpha`, `palette_quantisation`,
@@ -207,13 +215,17 @@ pub enum Format {
     Wmf,
     Png,
     Dib,
-    /// The five published raster codec crates: JPEG, WebP, TIFF, GIF, BMP
-    /// (all projected through the `eikopixel` 0.2 pixel surface).
+    /// The eight published raster codec crates: JPEG, WebP, TIFF, GIF, BMP,
+    /// AVIF, JPEG XL and HEIC (all projected through the `eikopixel` 0.2 pixel
+    /// surface).
     Jpeg,
     Webp,
     Tiff,
     Gif,
     Bmp,
+    Avif,
+    Jxl,
+    Heic,
     /// A QR symbol; the bytes are the standalone PNG rendering of the
     /// symbol (`eikomatrix_qr::to_png` with default options).
     Qr,
@@ -221,7 +233,8 @@ pub enum Format {
 
 impl Format {
     /// The format's lower-case name (`svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`,
-    /// `png`, `dib`, `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `qr`).
+    /// `png`, `dib`, `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`,
+    /// `heic`, `qr`).
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
@@ -238,6 +251,9 @@ impl Format {
             Format::Tiff => "tiff",
             Format::Gif => "gif",
             Format::Bmp => "bmp",
+            Format::Avif => "avif",
+            Format::Jxl => "jxl",
+            Format::Heic => "heic",
             Format::Qr => "qr",
         }
     }
@@ -265,6 +281,9 @@ impl Format {
                 | Format::Tiff
                 | Format::Gif
                 | Format::Bmp
+                | Format::Avif
+                | Format::Jxl
+                | Format::Heic
         )
     }
 
@@ -526,6 +545,9 @@ pub fn conform(
         | Format::Tiff
         | Format::Gif
         | Format::Bmp
+        | Format::Avif
+        | Format::Jxl
+        | Format::Heic
         | Format::Qr => Err(Error::NoConformLens { format: from }),
     }
 }
@@ -570,6 +592,9 @@ fn conform_profiles(format: Format) -> Vec<&'static str> {
         | Format::Tiff
         | Format::Gif
         | Format::Bmp
+        | Format::Avif
+        | Format::Jxl
+        | Format::Heic
         | Format::Qr => Vec::new(),
     }
 }
@@ -773,6 +798,9 @@ fn drawing_from(bytes: &[u8], format: Format, loss: &mut LossReport) -> Result<D
         | Format::Tiff
         | Format::Gif
         | Format::Bmp
+        | Format::Avif
+        | Format::Jxl
+        | Format::Heic
         | Format::Qr => Err(Error::Unsupported {
             from: format,
             to: format,
@@ -849,6 +877,9 @@ fn drawing_to(drawing: &Drawing, format: Format) -> Result<(Vec<u8>, LossReport)
         | Format::Tiff
         | Format::Gif
         | Format::Bmp
+        | Format::Avif
+        | Format::Jxl
+        | Format::Heic
         | Format::Qr => Err(Error::Unsupported {
             from: format,
             to: format,
@@ -913,6 +944,21 @@ fn surface_from(
         Format::Bmp => decode_codec(
             format,
             eikopixel_bmp::decode(bytes).map_err(|error| error.to_string()),
+            loss,
+        ),
+        Format::Avif => decode_codec(
+            format,
+            eikopixel_avif::decode(bytes).map_err(|error| error.to_string()),
+            loss,
+        ),
+        Format::Jxl => decode_codec(
+            format,
+            eikopixel_jxl::decode(bytes).map_err(|error| error.to_string()),
+            loss,
+        ),
+        Format::Heic => decode_codec(
+            format,
+            eikopixel_heic::decode(bytes).map_err(|error| error.to_string()),
             loss,
         ),
         Format::Svg
@@ -1234,6 +1280,21 @@ fn surface_to(
             eikopixel_bmp::encode(surface, &eikopixel_bmp::EncodeOptions::default())
                 .map_err(|error| error.to_string()),
         ),
+        Format::Avif => encode_codec(
+            format,
+            eikopixel_avif::encode(surface, &eikopixel_avif::EncodeOptions::default())
+                .map_err(|error| error.to_string()),
+        ),
+        Format::Jxl => encode_codec(
+            format,
+            eikopixel_jxl::encode(surface, &eikopixel_jxl::EncodeOptions::default())
+                .map_err(|error| error.to_string()),
+        ),
+        Format::Heic => encode_codec(
+            format,
+            eikopixel_heic::encode(surface, &eikopixel_heic::EncodeOptions::default())
+                .map_err(|error| error.to_string()),
+        ),
         Format::Svg
         | Format::Emf
         | Format::Cgm
@@ -1320,7 +1381,10 @@ fn matrix_from(bytes: &[u8], format: Format, loss: &mut LossReport) -> Result<Qr
         | Format::Webp
         | Format::Tiff
         | Format::Gif
-        | Format::Bmp => {
+        | Format::Bmp
+        | Format::Avif
+        | Format::Jxl
+        | Format::Heic => {
             let surface = surface_from(bytes, format, loss)?;
             let legacy =
                 surface_to_legacy(&surface, loss).map_err(|loss| Error::Projection { loss })?;
@@ -1351,7 +1415,10 @@ fn matrix_to(matrix: &QrMatrix, to: Format) -> Result<(Vec<u8>, LossReport), Err
         | Format::Webp
         | Format::Tiff
         | Format::Gif
-        | Format::Bmp => {
+        | Format::Bmp
+        | Format::Avif
+        | Format::Jxl
+        | Format::Heic => {
             let surface = matrix.to_surface().map_err(|loss| Error::Projection {
                 loss: lift_surface_loss(loss),
             })?;
@@ -1410,7 +1477,7 @@ fn is_loss_code(code: &str) -> bool {
 mod tests {
     use super::*;
 
-    const FORMATS: [Format; 14] = [
+    const FORMATS: [Format; 17] = [
         Format::Svg,
         Format::Emf,
         Format::Cgm,
@@ -1424,10 +1491,13 @@ mod tests {
         Format::Tiff,
         Format::Gif,
         Format::Bmp,
+        Format::Avif,
+        Format::Jxl,
+        Format::Heic,
         Format::Qr,
     ];
 
-    const RASTERS: [Format; 7] = [
+    const RASTERS: [Format; 10] = [
         Format::Png,
         Format::Dib,
         Format::Jpeg,
@@ -1435,6 +1505,9 @@ mod tests {
         Format::Tiff,
         Format::Gif,
         Format::Bmp,
+        Format::Avif,
+        Format::Jxl,
+        Format::Heic,
     ];
 
     #[test]

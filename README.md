@@ -35,7 +35,8 @@ for diagnostic in report.diagnostics() {
 | `ps` | `eikogram-ps` (`conform` module) | `postscript-level-1`, `postscript-level-2`, `postscript-level-3` (the source's `%%LanguageLevel`, Level 3 when absent or outside 1..3) |
 
 `profile: None` runs the lens's default profile. A format with no Rust
-conformance lens (SVG, EMF, WMF, PNG, DIB, JPEG, WEBP, TIFF, GIF, BMP, QR) answers
+conformance lens (SVG, EMF, WMF, PNG, DIB, JPEG, WEBP, TIFF, GIF, BMP, AVIF,
+JXL, HEIC, QR) answers
 `Error::NoConformLens` — never a fake pass; an undefined profile answers
 `Error::UnknownProfile`, and unparseable bytes `Error::Decode`. For
 PostScript, grammar failures are findings in the returned report
@@ -48,22 +49,25 @@ is the same wire model the Ruby lens gems return (`claricle/lens_core`).
 
 ## Format coverage
 
-| from \ to | `svg` | `emf` | `cgm` | `pdf` | `ps` | `wmf` | `png` | `dib` | `jpeg` | `webp` | `tiff` | `gif` | `bmp` | `qr` |
-|-----------|-------|-------|-------|-------|------|-------|-------|-------|--------|--------|--------|-------|-------|------|
-| `svg`     | —     | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES  |
-| `emf`     | YES   | —     | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES  |
-| `cgm`     | YES   | YES   | —     | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES  |
-| `pdf`     | YES   | YES   | YES   | —     | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES  |
-| `ps`      | YES   | YES   | YES   | YES   | —    | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES  |
-| `wmf`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES  |
-| `png`     | YES   | YES   | YES   | YES   | YES  | —     | —     | YES   | YES    | YES    | YES    | YES   | YES   | YES  |
-| `dib`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | —     | YES    | YES    | YES    | YES   | YES   | YES  |
-| `jpeg`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | —      | YES    | YES    | YES   | YES   | YES  |
-| `webp`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | —      | YES    | YES   | YES   | YES  |
-| `tiff`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | —      | YES   | YES   | YES  |
-| `gif`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | —     | YES   | YES  |
-| `bmp`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | —     | YES  |
-| `qr`      | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | —    |
+| from \ to | `svg` | `emf` | `cgm` | `pdf` | `ps` | `wmf` | `png` | `dib` | `jpeg` | `webp` | `tiff` | `gif` | `bmp` | `avif` | `jxl` | `heic` | `qr` |
+|-----------|-------|-------|-------|-------|------|-------|-------|-------|--------|--------|--------|-------|-------|--------|-------|--------|------|
+| `svg`     | —     | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
+| `emf`     | YES   | —     | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
+| `cgm`     | YES   | YES   | —     | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
+| `pdf`     | YES   | YES   | YES   | —     | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
+| `ps`      | YES   | YES   | YES   | YES   | —    | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
+| `wmf`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
+| `png`     | YES   | YES   | YES   | YES   | YES  | —     | —     | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
+| `dib`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | —     | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
+| `jpeg`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | —      | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
+| `webp`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | —      | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
+| `tiff`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | —      | YES   | YES   | YES    | YES   | YES    | YES  |
+| `gif`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | —     | YES   | YES    | YES   | YES    | YES  |
+| `bmp`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | —     | YES    | YES   | YES    | YES  |
+| `avif`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | —      | YES   | YES    | YES  |
+| `jxl`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | —      | YES    | YES  |
+| `heic`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | —     | YES  |
+| `qr`      | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES   | —    |
 
 `YES` marks a pair wired in the hub. `—` answers `Error::Unsupported`. WMF
 is a source-only vector format: the hub plays WMF into the drawing model
@@ -74,14 +78,14 @@ but has no WMF writer, so every pair targeting `wmf` is unsupported.
 The `YES`/`—` matrix above is locked to the deterministic conversion ledger
 [`tests/fixtures/conversion-matrix.tsv`](tests/fixtures/conversion-matrix.tsv)
 (claricle/claricle#193): one tab-separated row for every ordered format pair
-(all 196 pairs, including the 14 same-format `unsupported` rows and the 13
+(all 289 pairs, including the 17 same-format `unsupported` rows and the 16
 source-only WMF target rows), recording the lane and projection the pair
 composes through, the canonical source fixture its evidence uses, and the
 measured outcome with its loss codes.
 
 | column | values |
 |---|---|
-| `from`, `to` | format names (`svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`, `dib`, `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `qr`) |
+| `from`, `to` | format names (`svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`, `dib`, `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`, `heic`, `qr`) |
 | `status` | `supported` (wired in the hub via `claricle::supports`) or `unsupported` |
 | `lane` | `vector`, `raster`, or `matrix` (`-` when unsupported) |
 | `projection` | `drawing->drawing`, `drawing->surface`, `surface->drawing`, `surface->surface`, `drawing->matrix`, `matrix->drawing`, `matrix->surface`, or `surface->matrix` (`-` when unsupported) |
@@ -100,27 +104,42 @@ rectangle), `polygon-emf` and `polygon-pdf` (the hub's EMF/PDF output for the
 CGM polygon), `polygon-cgm` (binary CGM, one green-filled polygon),
 `simple-ps` (100x100 PostScript fill path), `rect-wmf` (standard WMF drawing
 one red-filled 60x40 rectangle), `rect-png` and `rect-dib` (8x6 raster, one
-red rectangle), `rect-jpeg`, `rect-webp`, `rect-tiff`, `rect-gif` and
-`rect-bmp` (each codec crate's default encode of that same 8x6
-red-rectangle surface), and `hello-world-qr` (canonical QR bytes).
+red rectangle), `rect-jpeg`, `rect-webp`, `rect-tiff`, `rect-gif`,
+`rect-bmp`, `rect-avif`, `rect-jxl` and `rect-heic` (each codec crate's
+default encode of that same 8x6 red-rectangle surface), and
+`hello-world-qr` (canonical QR bytes).
 
-On those fixtures 124 of the 169 supported pairs are `faithful`, 26 are
-`lossy`, and 19 are `refused`. The lossy pairs are `svg -> pdf`
+On those fixtures 148 of the 256 supported pairs are `faithful`, 86 are
+`lossy`, and 22 are `refused`. The lossy pairs include `svg -> pdf`
 (`run-device-paint`), `emf -> gif` (`alpha_binarized`), every supported pair
 targeting `jpeg` (`alpha_dropped`, `chroma_subsampling`, `lossy_compression`
 — JPEG defaults to quality 85 with 4:2:0 chroma subsampling), and every
 supported `jpeg` source pair (`chroma_subsampling`, `lossy_compression`,
-composed from the decode loss report). The refused pairs are `svg -> cgm`
+composed from the decode loss report). The phase-2 codecs add `lossy` reports
+for every pair targeting `avif` (`lossy_compression`) and `heic`
+(`chroma_subsampling`, `lossy_compression` — HEIC's default 4:2:0 encode),
+composing source decode losses where applicable, every supported `avif` and
+`heic` source pair except `qr` (decode `lossy_compression`, plus
+`partial-alpha` on vector tracing, `alpha_binarized` on `gif`, JPEG's
+`alpha_dropped`/`chroma_subsampling` on `jpeg`), and `jpeg -> jxl` (the JPEG
+decode losses); JPEG XL's default distance-0 encode is lossless, so every
+other source targeting `jxl` is faithful (including `qr -> jxl`), as is
+every `jxl` source pair except `jxl -> jpeg`, `jxl -> avif` and
+`jxl -> heic` (lossy) and `jxl -> qr` (refused).
+The refused pairs are `svg -> cgm`
 (`cgm-lower-draw-field`), `svg -> ps` (`empty-paint`, `run-device-paint`,
 `shape-approximated`), `svg -> qr` (`quiet-zone`), `emf -> cgm`
 (`cgm-lower-line-style`), `emf -> ps` (`paint-split`), `emf -> qr`,
 `cgm -> qr`, `pdf -> qr`, `ps -> qr` and `wmf -> qr` (`empty-matrix`),
 `wmf -> ps` and `qr -> ps` (`shape-approximated`), and `png -> qr`,
-`dib -> qr`, `jpeg -> qr`, `webp -> qr`, `tiff -> qr`, `gif -> qr` and
-`bmp -> qr` (`module-size`). The QR refusals are ordinary non-symbol
+`dib -> qr`, `jpeg -> qr`, `webp -> qr`, `tiff -> qr`, `gif -> qr`,
+`bmp -> qr`, `avif -> qr`, `jxl -> qr` and `heic -> qr` (`module-size`). The
+QR refusals are ordinary non-symbol
 drawings; a matrix-symbol source produced by `qr -> svg` / `cgm` / `pdf` /
-`png` / `dib` / `webp` / `tiff` / `gif` / `bmp` round-trips back to `qr`
-faithfully (`tests/convert.rs`). The ledger's `outcome` and `loss_codes`
+`png` / `dib` / `webp` / `tiff` / `gif` / `bmp` / `jxl` round-trips back to
+`qr` faithfully (`tests/convert.rs`), while a `qr -> heic` stream passes the
+symbol sampling but yields a different matrix (loudly) and `qr -> jpeg` /
+`qr -> avif` are refused. The ledger's `outcome` and `loss_codes`
 columns are the per-pair lossiness summary.
 
 `tests/matrix.rs` enforces the gate in CI as part of `cargo test --locked`:
@@ -179,17 +198,21 @@ loss codes in the same `LossReport`, and a whole-projection playback failure
 (a degenerate placeable box or a standard WMF with nothing drawn) answers
 `Error::Projection` with the `wmf-playback` entry.
 
-### Raster lane (`png`, `dib`, `jpeg`, `webp`, `tiff`, `gif`, `bmp`)
+### Raster lane (`png`, `dib`, `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`, `heic`)
 
 `png <-> dib` composes through the `eikopixel` 0.1 `Surface` with the
 published `eikopixel-png` 0.2.0 and `eikopixel-dib` 0.1.0 format models
-(`ToSurface` / `FromSurface`). The five published raster codec crates —
+(`ToSurface` / `FromSurface`). The eight published raster codec crates —
 `eikopixel-jpeg` 0.1.0, `eikopixel-webp` 0.1.0, `eikopixel-tiff` 0.1.0,
-`eikopixel-gif` 0.1.0 and `eikopixel-bmp` 0.1.0 — implement the codec contract
-(`decode` / `encode` with `EncodeOptions::default()` and a loss report) over
-the `eikopixel` 0.2 `Surface`: JPEG encodes at quality 85 with 4:2:0 chroma
-subsampling, WebP defaults to lossless, TIFF to uncompressed, and GIF/BMP to
-their default palette/depth choices. Because `eikopixel-png`, `eikopixel-dib`,
+`eikopixel-gif` 0.1.0, `eikopixel-bmp` 0.1.0, `eikopixel-avif` 0.1.0,
+`eikopixel-jxl` 0.1.0 and `eikopixel-heic` 0.1.0 — implement the codec
+contract (`decode` / `encode` with `EncodeOptions::default()` and a loss
+report) over the `eikopixel` 0.2 `Surface`: JPEG encodes at quality 85 with
+4:2:0 chroma subsampling, WebP defaults to lossless, TIFF to uncompressed,
+GIF/BMP to their default palette/depth choices, AVIF encodes lossily at
+quality 80 (speed 6, alpha quality 80), JPEG XL defaults to lossless at
+distance 0 (effort 2), and HEIC encodes lossily at quality 80 in YCbCr 4:2:0
+with the medium speed preset. Because `eikopixel-png`, `eikopixel-dib`,
 `eikogram` and `eikomatrix-qr` still depend on the `eikopixel` 0.1 line, the
 hub bridges the two surface models at that boundary: the 0.1 layout vocabulary
 is a subset of the 0.2 vocabulary (the lift is total), and the reverse
@@ -197,17 +220,20 @@ projection reduces 16-bit channels to 8-bit high bytes (`bit_depth_reduced`)
 and converts CMYK to RGB (`colorspace_converted`).
 
 Every vector source (`svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`) -> any raster
-target (`png`, `dib`, `jpeg`, `webp`, `tiff`, `gif`, `bmp`) composes
+target (`png`, `dib`, `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`,
+`heic`) composes
 `source -> Drawing -> Surface -> target` through the `eikogram` 0.1.4
 rasterization lane (`eikogram::raster::rasterize`, the `raster` feature) at
 scale 1.0 with a transparent background: the `eikogram-svg`/`eikogram-emf`/
 `eikogram-cgm`/`eikogram-pdf`/`eikogram-ps`/`eikogram-emf` WMF drawing
 projection, then the rasterizer, then the target's surface projection
 (`eikopixel-png` / `eikopixel-dib`) or codec encoder (`eikopixel-jpeg` /
-`eikopixel-webp` / `eikopixel-tiff` / `eikopixel-gif` / `eikopixel-bmp` with
+`eikopixel-webp` / `eikopixel-tiff` / `eikopixel-gif` / `eikopixel-bmp` /
+`eikopixel-avif` / `eikopixel-jxl` / `eikopixel-heic` with
 `EncodeOptions::default()`).
 
-Every raster source (`png`, `dib`, `jpeg`, `webp`, `tiff`, `gif`, `bmp`) ->
+Every raster source (`png`, `dib`, `jpeg`, `webp`, `tiff`, `gif`, `bmp`,
+`avif`, `jxl`, `heic`) ->
 vector target (`svg`, `emf`, `cgm`, `pdf`, `ps`) composes
 `source -> Surface -> Drawing -> target` through the `eikogram` 0.1.4 tracing
 lane (`eikogram::tracing::trace`, the `tracing` feature) with the default
@@ -229,7 +255,7 @@ The QR lane composes through the `eikomatrix` 0.1.0 matrix-symbol super-model:
 (`ToMatrix` / `FromMatrix`), to and from the Eikogram Drawing Model
 (`ToDrawing` / `FromDrawing`, module-unit shapes), and to and from the
 `eikopixel` pixel surface (`ToSurface` / `FromSurface`). A raster source —
-`png`, `dib`, or any of the five codec formats — decodes to the pixel surface
+`png`, `dib`, or any of the eight codec formats — decodes to the pixel surface
 and is expanded to RGBA-8 for `eikomatrix_qr::from_surface`; `qr` -> raster
 encodes the symbol surface through the target's surface projection or codec
 encoder.
@@ -299,11 +325,14 @@ Some common sources of projection loss are:
   runs, embedded images, pattern and hatch fills, `clip-from-path`) answers
   the rasterizer's loss code (`text`, `image`, `pattern-fill`, `hatch-fill`,
   `clip-from-path`);
-* the raster codec formats (`jpeg`, `webp`, `tiff`, `gif`, `bmp`) — the
+* the raster codec formats (`jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`,
+  `jxl`, `heic`) — the
   codec crates' stable loss codes compose into the hub report:
-  `lossy_compression` (every JPEG encode and decode; lossy WebP only),
-  `alpha_dropped` (JPEG/24-bit BMP), `chroma_subsampling`, `metadata_dropped`,
-  `bit_depth_reduced`, `animation_first_frame_only`,
+  `lossy_compression` (every JPEG, AVIF and lossy HEIC encode/decode, and
+  every JPEG XL decode of a VarDCT/XYB frame; JPEG XL's default distance-0
+  encode is lossless), `alpha_dropped` (JPEG/24-bit BMP), `chroma_subsampling`
+  (JPEG and HEIC 4:2:0/4:2:2), `metadata_dropped`, `bit_depth_reduced`,
+  `animation_first_frame_only`,
   `multi_page_first_page_only`, `associated_alpha`, `palette_quantisation`,
   `alpha_binarized`, and `colorspace_converted` (CMYK to RGB). An entry
   without the codecs' `code: detail` prefix is recorded as `codec-loss`; the
@@ -334,7 +363,7 @@ npm install claricle-wasm
 ```js
 const { convert, supports, formats, conform } = require("claricle-wasm");
 
-formats();                  // ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "qr"]
+formats();                  // ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "avif", "jxl", "heic", "qr"]
 supports("svg", "png");    // true
 supports("png", "svg");    // true (raster -> vector tracing)
 const { bytes, loss } = convert(inputBytes, "svg", "png");

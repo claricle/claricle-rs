@@ -413,6 +413,9 @@ fn formats_without_a_rust_lens_answer_no_conform_lens() {
         Format::Tiff,
         Format::Gif,
         Format::Bmp,
+        Format::Avif,
+        Format::Jxl,
+        Format::Heic,
         Format::Qr,
     ] {
         assert!(!format.has_conform_lens(), "{format}");

@@ -12,7 +12,7 @@ use claricle::{Format, LossReport};
 use serde::Serialize;
 
 /// The hub's formats in canonical order (the order [`formats`] answers in).
-pub const FORMATS: [Format; 14] = [
+pub const FORMATS: [Format; 17] = [
     Format::Svg,
     Format::Emf,
     Format::Cgm,
@@ -26,19 +26,23 @@ pub const FORMATS: [Format; 14] = [
     Format::Tiff,
     Format::Gif,
     Format::Bmp,
+    Format::Avif,
+    Format::Jxl,
+    Format::Heic,
     Format::Qr,
 ];
 
 /// The format names in canonical order: `["svg", "emf", "cgm", "pdf", "ps",
-/// "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "qr"]`.
+/// "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "avif", "jxl",
+/// "heic", "qr"]`.
 #[must_use]
 pub fn formats() -> Vec<&'static str> {
     FORMATS.iter().map(|format| format.name()).collect()
 }
 
 /// Resolves a format name (`svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`,
-/// `dib`, `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `qr`) to its hub [`Format`].
-/// Matching ignores surrounding whitespace and case.
+/// `dib`, `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`, `heic`, `qr`)
+/// to its hub [`Format`]. Matching ignores surrounding whitespace and case.
 ///
 /// # Errors
 ///
@@ -319,7 +323,7 @@ mod tests {
             formats(),
             [
                 "svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff",
-                "gif", "bmp", "qr"
+                "gif", "bmp", "avif", "jxl", "heic", "qr"
             ]
         );
     }
@@ -354,22 +358,33 @@ mod tests {
         assert_eq!(supports("jpeg", "jpeg"), Ok(false));
         assert_eq!(supports("jpeg", "wmf"), Ok(false));
         assert_eq!(supports("bmp", "wmf"), Ok(false));
+        // The phase-2 raster codecs join every raster/vector/matrix pair.
+        assert_eq!(supports("png", "avif"), Ok(true));
+        assert_eq!(supports("avif", "png"), Ok(true));
+        assert_eq!(supports("svg", "jxl"), Ok(true));
+        assert_eq!(supports("jxl", "heic"), Ok(true));
+        assert_eq!(supports("heic", "qr"), Ok(true));
+        assert_eq!(supports("qr", "avif"), Ok(true));
+        assert_eq!(supports("avif", "avif"), Ok(false));
+        assert_eq!(supports("jxl", "wmf"), Ok(false));
+        assert_eq!(supports("heic", "wmf"), Ok(false));
         // Format names are matched case-insensitively.
         assert_eq!(supports("SVG", " PNG "), Ok(true));
         assert_eq!(supports("WMF", "svg"), Ok(true));
         assert_eq!(supports(" JPEG ", "bmp"), Ok(true));
+        assert_eq!(supports("AVIF", "heic"), Ok(true));
     }
 
     #[test]
     fn unknown_format_names_map_to_invalid_format() {
-        let error = supports("svg", "heic").expect_err("heic is not a hub format");
+        let error = supports("svg", "webpx").expect_err("webpx is not a hub format");
         assert_eq!(error.kind(), "invalid_format");
         assert_eq!(error.class_name(), "ArgumentError");
         let body = error.to_json();
         assert_eq!(body["class"], "ArgumentError");
         assert_eq!(body["kind"], "invalid_format");
-        assert_eq!(body["input"], "heic");
-        assert!(body["message"].as_str().unwrap_or("").contains("heic"));
+        assert_eq!(body["input"], "webpx");
+        assert!(body["message"].as_str().unwrap_or("").contains("webpx"));
     }
 
     #[test]
@@ -404,6 +419,9 @@ mod tests {
             ("tiff", true),
             ("gif", true),
             ("bmp", true),
+            ("avif", false),
+            ("jxl", true),
+            ("heic", false),
         ] {
             let output = convert(SIMPLE_SVG.as_bytes(), "svg", target)
                 .unwrap_or_else(|error| panic!("svg -> {target}: {error}"));

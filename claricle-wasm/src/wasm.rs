@@ -88,7 +88,7 @@ pub fn supports(from: &str, to: &str) -> Result<bool, JsValue> {
 
 /// The hub's format names in canonical order:
 /// `["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp",
-/// "tiff", "gif", "bmp", "qr"]`.
+/// "tiff", "gif", "bmp", "avif", "jxl", "heic", "qr"]`.
 #[wasm_bindgen]
 pub fn formats() -> Vec<String> {
     api::formats().into_iter().map(str::to_string).collect()

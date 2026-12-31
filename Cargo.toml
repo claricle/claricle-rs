@@ -27,11 +27,11 @@ eikogram-pdf = { version = "0.1.2", features = ["gradients"] }
 eikogram-ps = { version = "0.1.6", features = ["gradients"] }
 # Raster lane: the eikopixel pixel-surface super-model, the published PNG and
 # DIB format models, and the published raster codec crates (JPEG, WebP, TIFF,
-# GIF, BMP) that implement the surface codec contract. The codec crates and
-# `eikopixel` 0.2.0 form the hub's raster lane; `eikopixel-png` and
-# `eikopixel-dib` (and `eikogram`/`eikomatrix-qr`) are still on the
-# `eikopixel` 0.1 line, so the 0.1 super-model is imported under the
-# `eikopixel-01` alias for those projections.
+# GIF, BMP, AVIF, JPEG XL, HEIC) that implement the surface codec contract.
+# The codec crates and `eikopixel` 0.2.0 form the hub's raster lane;
+# `eikopixel-png` and `eikopixel-dib` (and `eikogram`/`eikomatrix-qr`) are
+# still on the `eikopixel` 0.1 line, so the 0.1 super-model is imported under
+# the `eikopixel-01` alias for those projections.
 eikopixel = "0.2.0"
 eikopixel-01 = { package = "eikopixel", version = "0.1.1" }
 eikopixel-png = "0.2.0"
@@ -41,6 +41,9 @@ eikopixel-webp = "0.1.0"
 eikopixel-tiff = "0.1.0"
 eikopixel-gif = "0.1.0"
 eikopixel-bmp = "0.1.0"
+eikopixel-avif = "0.1.0"
+eikopixel-jxl = "0.1.0"
+eikopixel-heic = "0.1.0"
 # The QR lane: the eikomatrix matrix-symbol super-model and the QR format
 # model that implements its ToMatrix / FromMatrix traits and the eikogram
 # (ToDrawing / FromDrawing) and eikopixel (ToSurface / FromSurface)

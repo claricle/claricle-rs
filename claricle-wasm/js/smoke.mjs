@@ -4,11 +4,11 @@
 // Loads the built package (claricle-wasm/pkg by default, or the path given as
 // the first argument / in CLARICLE_WASM_PKG) and exercises the hub on wasm32:
 // the format catalog and the full supports matrix, the raster lane
-// (SVG <-> PNG, PNG <-> DIB, and the JPEG/WebP/TIFF/GIF/BMP codecs), the
-// vector lane (EMF, PDF, PS/EPS, WMF, CGM), the
+// (SVG <-> PNG, PNG <-> DIB, and the JPEG/WebP/TIFF/GIF/BMP/AVIF/JPEG XL/HEIC
+// codecs), the vector lane (EMF, PDF, PS/EPS, WMF, CGM), the
 // raster -> vector tracing lane, the QR lane, the conformance lens, the
 // loss-report shape and the structured error mapping. Every supported pair in
-// the 14x14 matrix is converted (either bytes + loss or a loud projection
+// the 17x17 matrix is converted (either bytes + loss or a loud projection
 // refusal).
 //
 // Prints one PASS/FAIL line per check and exits non-zero when any check
@@ -296,6 +296,9 @@ try {
   const tiff = convert(png, "png", "tiff").bytes;
   const gif = convert(png, "png", "gif").bytes;
   const bmp = convert(png, "png", "bmp").bytes;
+  const avif = convert(png, "png", "avif").bytes;
+  const jxl = convert(png, "png", "jxl").bytes;
+  const heic = convert(png, "png", "heic").bytes;
   const pdf = convert(cgm, "cgm", "pdf").bytes;
   fixture = {
     svg,
@@ -311,6 +314,9 @@ try {
     tiff,
     gif,
     bmp,
+    avif,
+    jxl,
+    heic,
     qr: QR_PNG,
   };
   record(
@@ -347,6 +353,9 @@ check("formats returns the hub formats in canonical order", () => {
     "tiff",
     "gif",
     "bmp",
+    "avif",
+    "jxl",
+    "heic",
     "qr",
   ];
   must(
@@ -356,7 +365,7 @@ check("formats returns the hub formats in canonical order", () => {
   return got.join(",");
 });
 
-check("supports answers the full 14x14 matrix", () => {
+check("supports answers the full 17x17 matrix", () => {
   const names = formats();
   let supported = 0;
   let unsupported = 0;
@@ -369,8 +378,8 @@ check("supports answers the full 14x14 matrix", () => {
       else unsupported += 1;
     }
   }
-  must(supported === 169, `expected 169 supported pairs, got ${supported}`);
-  must(unsupported === 27, `expected 27 unsupported pairs, got ${unsupported}`);
+  must(supported === 256, `expected 256 supported pairs, got ${supported}`);
+  must(unsupported === 33, `expected 33 unsupported pairs, got ${unsupported}`);
   must(supports("SVG", " PNG ") === true, "format names must match case-insensitively");
   must(supports("png", "svg") === true, "raster -> vector tracing must be wired");
   must(supports("png", "dib") === true, "png -> dib must be wired");
@@ -381,6 +390,15 @@ check("supports answers the full 14x14 matrix", () => {
   must(supports("qr", "jpeg") === true, "qr -> jpeg must be wired");
   must(supports("jpeg", "qr") === true, "jpeg -> qr must be wired");
   must(supports("jpeg", "jpeg") === false, "same-format jpeg must be unsupported");
+  must(supports("png", "avif") === true, "png -> avif must be wired");
+  must(supports("avif", "svg") === true, "avif -> svg tracing must be wired");
+  must(supports("svg", "jxl") === true, "svg -> jxl must be wired");
+  must(supports("jxl", "heic") === true, "jxl -> heic must be wired");
+  must(supports("heic", "qr") === true, "heic -> qr must be wired");
+  must(supports("qr", "avif") === true, "qr -> avif must be wired");
+  must(supports("avif", "avif") === false, "same-format avif must be unsupported");
+  must(supports("jxl", "wmf") === false, "jxl -> wmf must be unsupported");
+  must(supports("heic", "wmf") === false, "heic -> wmf must be unsupported");
   must(supports("wmf", "svg") === true, "wmf -> svg must be wired");
   must(supports("svg", "wmf") === false, "wmf must be source-only (no WMF writer)");
   return `${supported} supported, ${unsupported} unsupported`;
@@ -418,6 +436,33 @@ check("svg -> webp/tiff/gif/bmp are faithful and decode back to png", () => {
     must(png.loss.faithful === true, `${format} -> png is not faithful: ${JSON.stringify(png.loss)}`);
   }
   return "4 lossless codecs round-tripped";
+});
+
+check("svg -> jxl is faithful and svg -> avif/heic are lossy and decode back to png", () => {
+  const jxl = convert(fixture.svg, "svg", "jxl");
+  assertLossShape(jxl.loss, "svg -> jxl");
+  must(jxl.loss.faithful === true, `svg -> jxl is not faithful: ${JSON.stringify(jxl.loss)}`);
+  const jxlPng = convert(jxl.bytes, "jxl", "png");
+  must(startsWithBytes(jxlPng.bytes, PNG_SIGNATURE), "jxl -> png missing PNG signature");
+  must(jxlPng.loss.faithful === true, `jxl -> png is not faithful: ${JSON.stringify(jxlPng.loss)}`);
+  for (const format of ["avif", "heic"]) {
+    const encoded = convert(fixture.svg, "svg", format);
+    assertLossShape(encoded.loss, `svg -> ${format}`);
+    must(encoded.loss.faithful === false, `svg -> ${format} must be loud`);
+    must(
+      encoded.loss.entries.some((entry) => entry.code === "lossy_compression"),
+      `expected lossy_compression, got ${JSON.stringify(encoded.loss.entries)}`,
+    );
+    const png = convert(encoded.bytes, format, "png");
+    must(startsWithBytes(png.bytes, PNG_SIGNATURE), `${format} -> png missing PNG signature`);
+    assertLossShape(png.loss, `${format} -> png`);
+    must(png.loss.faithful === false, `${format} -> png decode loss must compose`);
+    must(
+      png.loss.entries.some((entry) => entry.code === "lossy_compression"),
+      `expected lossy_compression, got ${JSON.stringify(png.loss.entries)}`,
+    );
+  }
+  return "jxl lossless, avif/heic lossy";
 });
 
 check("svg -> png rasterizes and reports a faithful loss", () => {
@@ -663,14 +708,14 @@ check("same-format conversion throws UnsupportedConversion", () => {
 
 check("unknown format name throws ArgumentError (invalid_format)", () => {
   const error = expectError(
-    () => supports("svg", "heic"),
+    () => supports("svg", "webpx"),
     {
       name: "ArgumentError",
       kind: "invalid_format",
       class: "ArgumentError",
-      input: "heic",
+      input: "webpx",
     },
-    "supports(svg, heic)",
+    "supports(svg, webpx)",
   );
   return error.message;
 });
@@ -753,7 +798,7 @@ check("conform on unparseable PDF bytes throws DecodeError", () => {
 });
 
 // ---------------------------------------------------------------------------
-// The full 14x14 conversion matrix: every supported pair must either convert
+// The full 17x17 conversion matrix: every supported pair must either convert
 // (bytes + loss report) or refuse loudly (Error::Projection with a loud
 // loss); every same-format pair and every pair targeting the source-only wmf
 // must answer UnsupportedConversion.

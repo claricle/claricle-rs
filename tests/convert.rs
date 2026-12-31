@@ -1,16 +1,16 @@
 //! The hub's conversion entry point: the vector matrix through the Eikogram
 //! Drawing Model (SVG, EMF, CGM, PDF, PS, and source-only WMF playback), the
 //! raster lane through the `eikopixel` pixel surface (PNG, DIB, JPEG, WebP,
-//! TIFF, GIF, BMP), the raster -> vector tracing lane through
-//! `eikogram::tracing`, the QR lane through the `eikomatrix` matrix-symbol
-//! super-model, and the clear unsupported-pair errors.
+//! TIFF, GIF, BMP, AVIF, JPEG XL, HEIC), the raster -> vector tracing lane
+//! through `eikogram::tracing`, the QR lane through the `eikomatrix`
+//! matrix-symbol super-model, and the clear unsupported-pair errors.
 
 use claricle::{convert, supports, Error, Format, LossReport};
 use eikomatrix_qr::{encode, from_surface, PngOptions, QrMatrix};
 use eikopixel_01::ToSurface;
 
 /// Every raster format the hub wires through the surface lane.
-const RASTERS: [Format; 7] = [
+const RASTERS: [Format; 10] = [
     Format::Png,
     Format::Dib,
     Format::Jpeg,
@@ -18,6 +18,9 @@ const RASTERS: [Format; 7] = [
     Format::Tiff,
     Format::Gif,
     Format::Bmp,
+    Format::Avif,
+    Format::Jxl,
+    Format::Heic,
 ];
 
 const SIMPLE_SVG: &str = concat!(
@@ -945,7 +948,7 @@ fn rect_surface() -> eikopixel::Surface {
     eikopixel::Surface::from_rgba8(width, height, rgba).expect("rectangle surface")
 }
 
-/// The red-rectangle raster encoded through one of the five codec crates
+/// The red-rectangle raster encoded through one of the eight codec crates
 /// with its default encode options.
 fn rect_codec(format: Format) -> Vec<u8> {
     let surface = rect_surface();
@@ -960,6 +963,12 @@ fn rect_codec(format: Format) -> Vec<u8> {
             .map_err(|error| error.to_string()),
         Format::Bmp => eikopixel_bmp::encode(&surface, &eikopixel_bmp::EncodeOptions::default())
             .map_err(|error| error.to_string()),
+        Format::Avif => eikopixel_avif::encode(&surface, &eikopixel_avif::EncodeOptions::default())
+            .map_err(|error| error.to_string()),
+        Format::Jxl => eikopixel_jxl::encode(&surface, &eikopixel_jxl::EncodeOptions::default())
+            .map_err(|error| error.to_string()),
+        Format::Heic => eikopixel_heic::encode(&surface, &eikopixel_heic::EncodeOptions::default())
+            .map_err(|error| error.to_string()),
         other => panic!("{other} is not a raster codec format"),
     };
     let (bytes, _report) =
@@ -967,7 +976,7 @@ fn rect_codec(format: Format) -> Vec<u8> {
     bytes
 }
 
-/// Decodes one of the five codec streams into its `eikopixel` 0.2 surface.
+/// Decodes one of the eight codec streams into its `eikopixel` 0.2 surface.
 fn decode_codec_surface(bytes: &[u8], format: Format) -> eikopixel::Surface {
     let decoded: Result<(eikopixel::Surface, eikopixel::LossReport), String> = match format {
         Format::Jpeg => eikopixel_jpeg::decode(bytes).map_err(|error| error.to_string()),
@@ -975,6 +984,9 @@ fn decode_codec_surface(bytes: &[u8], format: Format) -> eikopixel::Surface {
         Format::Tiff => eikopixel_tiff::decode(bytes).map_err(|error| error.to_string()),
         Format::Gif => eikopixel_gif::decode(bytes).map_err(|error| error.to_string()),
         Format::Bmp => eikopixel_bmp::decode(bytes).map_err(|error| error.to_string()),
+        Format::Avif => eikopixel_avif::decode(bytes).map_err(|error| error.to_string()),
+        Format::Jxl => eikopixel_jxl::decode(bytes).map_err(|error| error.to_string()),
+        Format::Heic => eikopixel_heic::decode(bytes).map_err(|error| error.to_string()),
         other => panic!("{other} is not a raster codec format"),
     };
     decoded
@@ -996,6 +1008,15 @@ fn codec_pixel(surface: &eikopixel::Surface, x: u32, y: u32) -> [u8; 4] {
     }
 }
 
+/// Whether a codec crate's default encode is lossless (WebP, TIFF, GIF, BMP
+/// and JPEG XL's default distance-0 Modular coder).
+fn default_codec_is_lossless(format: Format) -> bool {
+    matches!(
+        format,
+        Format::Webp | Format::Tiff | Format::Gif | Format::Bmp | Format::Jxl
+    )
+}
+
 #[test]
 fn codec_rasters_decode_and_encode_through_the_pixel_surface() {
     let png = rect_png();
@@ -1005,12 +1026,27 @@ fn codec_rasters_decode_and_encode_through_the_pixel_surface() {
         Format::Tiff,
         Format::Gif,
         Format::Bmp,
+        Format::Avif,
+        Format::Jxl,
+        Format::Heic,
     ] {
-        // PNG -> codec: JPEG is loud (lossy compression, dropped alpha,
-        // chroma subsampling); the lossless codecs are faithful.
+        // PNG -> codec: JPEG, AVIF and HEIC are loud (lossy compression;
+        // JPEG also drops alpha and subsamples chroma, HEIC subsamples
+        // chroma); the lossless codecs are faithful.
         let (bytes, report) = convert(&png, Format::Png, format)
             .unwrap_or_else(|error| panic!("PNG -> {format}: {error}"));
         assert!(!bytes.is_empty(), "PNG -> {format} produced no bytes");
+        if default_codec_is_lossless(format) {
+            assert!(report.is_faithful(), "PNG -> {format} report: {report}");
+        } else {
+            assert!(
+                report
+                    .entries()
+                    .iter()
+                    .any(|entry| entry.code == "lossy_compression"),
+                "PNG -> {format} must record lossy_compression, got {report}"
+            );
+        }
         if format == Format::Jpeg {
             for code in ["alpha_dropped", "chroma_subsampling", "lossy_compression"] {
                 assert!(
@@ -1018,20 +1054,19 @@ fn codec_rasters_decode_and_encode_through_the_pixel_surface() {
                     "PNG -> JPEG must record {code}, got {report}"
                 );
             }
-        } else {
-            assert!(report.is_faithful(), "PNG -> {format} report: {report}");
+        }
+        if format == Format::Heic {
+            assert!(
+                report
+                    .entries()
+                    .iter()
+                    .any(|entry| entry.code == "chroma_subsampling"),
+                "PNG -> HEIC must record chroma_subsampling, got {report}"
+            );
         }
         let surface = decode_codec_surface(&bytes, format);
         assert_eq!((surface.width, surface.height), (8, 6), "{format} extent");
-        if format == Format::Jpeg {
-            // JPEG is lossy at quality 85 with 4:2:0 chroma subsampling on
-            // this small rectangle; the interior pixel keeps red dominance.
-            let red = codec_pixel(&surface, 2, 2);
-            assert!(
-                red[0] > 100 && red[0] > red[1] + 40 && red[0] > red[2] + 40,
-                "JPEG interior pixel is red-ish, got {red:?}"
-            );
-        } else {
+        if default_codec_is_lossless(format) {
             assert_eq!(
                 codec_pixel(&surface, 1, 1),
                 [255, 0, 0, 255],
@@ -1042,16 +1077,35 @@ fn codec_rasters_decode_and_encode_through_the_pixel_surface() {
                 [0, 0, 0, 0],
                 "{format} background pixel"
             );
+        } else {
+            // Lossy at the defaults on this small rectangle: the interior
+            // pixel keeps red dominance.
+            let red = codec_pixel(&surface, 2, 2);
+            assert!(
+                red[0] > 100 && red[0] > red[1] + 40 && red[0] > red[2] + 40,
+                "{format} interior pixel is red-ish, got {red:?}"
+            );
         }
 
         // codec -> PNG: the decode loss report composes into the conversion
-        // report (JPEG is lossy, the lossless codecs are faithful).
+        // report (the lossy codecs are loud, the lossless codecs faithful).
         let (png_again, report) = convert(&bytes, format, Format::Png)
             .unwrap_or_else(|error| panic!("{format} -> PNG: {error}"));
         assert!(
             png_again.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]),
             "{format} -> PNG output signature"
         );
+        if default_codec_is_lossless(format) {
+            assert!(report.is_faithful(), "{format} -> PNG report: {report}");
+        } else {
+            assert!(
+                report
+                    .entries()
+                    .iter()
+                    .any(|entry| entry.code == "lossy_compression"),
+                "{format} -> PNG must compose decode loss lossy_compression, got {report}"
+            );
+        }
         if format == Format::Jpeg {
             for code in ["chroma_subsampling", "lossy_compression"] {
                 assert!(
@@ -1059,12 +1113,10 @@ fn codec_rasters_decode_and_encode_through_the_pixel_surface() {
                     "{format} -> PNG must compose decode loss {code}, got {report}"
                 );
             }
-        } else {
-            assert!(report.is_faithful(), "{format} -> PNG report: {report}");
         }
         let png_surface = surface_of_png(&png_again);
         assert_eq!((png_surface.width, png_surface.height), (8, 6));
-        if format != Format::Jpeg {
+        if default_codec_is_lossless(format) {
             assert_eq!(rgba_pixel(&png_surface, 1, 1), [255, 0, 0, 255]);
             assert_eq!(rgba_pixel(&png_surface, 0, 0), [0, 0, 0, 0]);
         }
@@ -1079,30 +1131,27 @@ fn vector_sources_rasterize_to_every_codec_target() {
         Format::Tiff,
         Format::Gif,
         Format::Bmp,
+        Format::Avif,
+        Format::Jxl,
+        Format::Heic,
     ] {
         let (bytes, report) = convert(SIMPLE_SVG.as_bytes(), Format::Svg, target)
             .unwrap_or_else(|error| panic!("SVG -> {target}: {error}"));
         assert!(!bytes.is_empty(), "SVG -> {target} produced no bytes");
-        if target == Format::Jpeg {
+        if default_codec_is_lossless(target) {
+            assert!(report.is_faithful(), "SVG -> {target} report: {report}");
+        } else {
             assert!(
                 report
                     .entries()
                     .iter()
                     .any(|entry| entry.code == "lossy_compression"),
-                "SVG -> JPEG must be loud, got {report}"
+                "SVG -> {target} must be loud, got {report}"
             );
-        } else {
-            assert!(report.is_faithful(), "SVG -> {target} report: {report}");
         }
         let surface = decode_codec_surface(&bytes, target);
         assert_eq!((surface.width, surface.height), (10, 10), "{target} extent");
-        if target == Format::Jpeg {
-            let red = codec_pixel(&surface, 2, 2);
-            assert!(
-                red[0] > 100 && red[0] > red[1] + 40 && red[0] > red[2] + 40,
-                "SVG -> JPEG interior pixel is red-ish, got {red:?}"
-            );
-        } else {
+        if default_codec_is_lossless(target) {
             assert_eq!(
                 codec_pixel(&surface, 1, 1),
                 [255, 0, 0, 255],
@@ -1112,6 +1161,12 @@ fn vector_sources_rasterize_to_every_codec_target() {
                 codec_pixel(&surface, 0, 0),
                 [0, 0, 0, 0],
                 "SVG -> {target} background pixel"
+            );
+        } else {
+            let red = codec_pixel(&surface, 2, 2);
+            assert!(
+                red[0] > 100 && red[0] > red[1] + 40 && red[0] > red[2] + 40,
+                "SVG -> {target} interior pixel is red-ish, got {red:?}"
             );
         }
     }
@@ -1125,6 +1180,9 @@ fn new_raster_sources_trace_to_vector_targets() {
         Format::Tiff,
         Format::Gif,
         Format::Bmp,
+        Format::Avif,
+        Format::Jxl,
+        Format::Heic,
     ] {
         let source = rect_codec(format);
         for target in [
@@ -1137,6 +1195,20 @@ fn new_raster_sources_trace_to_vector_targets() {
             let (output, report) = convert(&source, format, target)
                 .unwrap_or_else(|error| panic!("{format} -> {target}: {error}"));
             assert!(!output.is_empty(), "{format} -> {target} produced no bytes");
+            if default_codec_is_lossless(format) {
+                assert!(
+                    report.is_faithful(),
+                    "{format} -> {target} report: {report}"
+                );
+            } else {
+                assert!(
+                    report
+                        .entries()
+                        .iter()
+                        .any(|entry| entry.code == "lossy_compression"),
+                    "{format} -> {target} must compose decode loss lossy_compression, got {report}"
+                );
+            }
             if format == Format::Jpeg {
                 for code in ["chroma_subsampling", "lossy_compression"] {
                     assert!(
@@ -1144,11 +1216,6 @@ fn new_raster_sources_trace_to_vector_targets() {
                         "{format} -> {target} must compose decode loss {code}, got {report}"
                     );
                 }
-            } else {
-                assert!(
-                    report.is_faithful(),
-                    "{format} -> {target} report: {report}"
-                );
             }
         }
         let (svg, report) = convert(&source, format, Format::Svg)
@@ -1159,9 +1226,11 @@ fn new_raster_sources_trace_to_vector_targets() {
             svg.contains("width=\"8.0000\"") && svg.contains("height=\"6.0000\""),
             "{format} -> SVG extent: {svg}"
         );
-        if format != Format::Jpeg {
+        if default_codec_is_lossless(format) {
             assert!(report.is_faithful(), "{format} -> SVG report: {report}");
             assert!(svg.contains("#FF0000"), "{format} -> SVG: {svg}");
+        } else {
+            assert!(!report.is_faithful(), "{format} -> SVG report: {report}");
         }
     }
 }
@@ -1346,6 +1415,9 @@ fn same_format_pairs_answer_a_clear_error() {
         (Format::Tiff, Format::Tiff),
         (Format::Gif, Format::Gif),
         (Format::Bmp, Format::Bmp),
+        (Format::Avif, Format::Avif),
+        (Format::Jxl, Format::Jxl),
+        (Format::Heic, Format::Heic),
         (Format::Qr, Format::Qr),
     ] {
         let error = convert(b"", from, to).expect_err("unsupported pair");
@@ -1389,6 +1461,9 @@ fn format_names_are_stable() {
     assert_eq!(Format::Tiff.name(), "tiff");
     assert_eq!(Format::Gif.name(), "gif");
     assert_eq!(Format::Bmp.name(), "bmp");
+    assert_eq!(Format::Avif.name(), "avif");
+    assert_eq!(Format::Jxl.name(), "jxl");
+    assert_eq!(Format::Heic.name(), "heic");
     assert_eq!(Format::Qr.name(), "qr");
     assert!(Format::Cgm.is_vector());
     assert!(Format::Ps.is_vector());
@@ -1405,6 +1480,9 @@ fn format_names_are_stable() {
         Format::Tiff,
         Format::Gif,
         Format::Bmp,
+        Format::Avif,
+        Format::Jxl,
+        Format::Heic,
     ] {
         assert!(format.is_raster(), "{format} is raster");
         assert!(
@@ -1522,6 +1600,9 @@ fn invalid_source_bytes_answer_a_decode_error() {
         (Format::Tiff, Format::Png),
         (Format::Gif, Format::Png),
         (Format::Bmp, Format::Png),
+        (Format::Avif, Format::Png),
+        (Format::Jxl, Format::Png),
+        (Format::Heic, Format::Png),
     ] {
         let error =
             convert(b"not a raster codec stream", from, to).expect_err("garbage codec input");
@@ -1599,11 +1680,17 @@ fn qr_bytes_round_trip_through_png_and_dib() {
 
 #[test]
 fn qr_bytes_round_trip_through_the_new_raster_codecs() {
-    let (_matrix, qr_bytes) = qr_fixture();
+    let (matrix, qr_bytes) = qr_fixture();
 
     // The lossless codecs round-trip the symbol: QR -> codec -> QR re-emits
     // the canonical QR bytes faithfully.
-    for format in [Format::Webp, Format::Tiff, Format::Gif, Format::Bmp] {
+    for format in [
+        Format::Webp,
+        Format::Tiff,
+        Format::Gif,
+        Format::Bmp,
+        Format::Jxl,
+    ] {
         let (encoded, report) = convert(&qr_bytes, Format::Qr, format)
             .unwrap_or_else(|error| panic!("QR -> {format}: {error}"));
         assert!(report.is_faithful(), "QR -> {format} report: {report}");
@@ -1616,19 +1703,62 @@ fn qr_bytes_round_trip_through_the_new_raster_codecs() {
         );
     }
 
-    // JPEG is lossy: the encode is loud, and the lossy stream does not
-    // recover the module grid — the QR projection refuses it loudly.
-    let (jpeg, report) =
-        convert(&qr_bytes, Format::Qr, Format::Jpeg).expect("QR -> JPEG succeeds loudly");
-    for code in ["alpha_dropped", "chroma_subsampling", "lossy_compression"] {
+    // JPEG and AVIF are lossy: the encode is loud, and the lossy stream does
+    // not recover the module grid — the QR projection refuses it loudly.
+    for (format, loss_codes) in [
+        (
+            Format::Jpeg,
+            &["alpha_dropped", "chroma_subsampling", "lossy_compression"][..],
+        ),
+        (Format::Avif, &["lossy_compression"][..]),
+    ] {
+        let (encoded, report) = convert(&qr_bytes, Format::Qr, format)
+            .unwrap_or_else(|error| panic!("QR -> {format}: {error}"));
+        for code in loss_codes {
+            assert!(
+                report.entries().iter().any(|entry| entry.code == *code),
+                "QR -> {format} must record {code}, got {report}"
+            );
+        }
+        let error = convert(&encoded, format, Format::Qr)
+            .expect_err("a lossy stream does not recover the QR module grid");
+        assert!(matches!(error, Error::Projection { .. }), "{error:?}");
+    }
+
+    // HEIC's default lossy encode is loud, and the lossy stream passes the
+    // symbol sampling but does not preserve the module grid exactly: the
+    // conversion succeeds loudly with a different matrix, not a faithful
+    // round-trip.
+    let (heic, report) =
+        convert(&qr_bytes, Format::Qr, Format::Heic).expect("QR -> HEIC succeeds loudly");
+    for code in ["chroma_subsampling", "lossy_compression"] {
         assert!(
             report.entries().iter().any(|entry| entry.code == code),
-            "QR -> JPEG must record {code}, got {report}"
+            "QR -> HEIC must record {code}, got {report}"
         );
     }
-    let error = convert(&jpeg, Format::Jpeg, Format::Qr)
-        .expect_err("a lossy JPEG does not recover the QR module grid");
-    assert!(matches!(error, Error::Projection { .. }), "{error:?}");
+    let (back, report) =
+        convert(&heic, Format::Heic, Format::Qr).expect("HEIC -> QR converts loudly");
+    assert!(
+        report
+            .entries()
+            .iter()
+            .any(|entry| entry.code == "lossy_compression"),
+        "HEIC -> QR must compose the decode loss, got {report}"
+    );
+    assert!(
+        back.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]),
+        "HEIC -> QR output is a PNG"
+    );
+    assert_ne!(
+        back, qr_bytes,
+        "the lossy HEIC stream must not preserve the canonical QR bytes"
+    );
+    assert_ne!(
+        qr_from_png(&back),
+        matrix,
+        "the lossy HEIC stream recovers a different matrix"
+    );
 }
 
 #[test]
@@ -1639,6 +1769,9 @@ fn new_raster_sources_refuse_the_qr_lane_loudly_for_non_symbols() {
         Format::Tiff,
         Format::Gif,
         Format::Bmp,
+        Format::Avif,
+        Format::Jxl,
+        Format::Heic,
     ] {
         let source = rect_codec(format);
         let error = convert(&source, format, Format::Qr)
