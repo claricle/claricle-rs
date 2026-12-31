@@ -156,3 +156,23 @@ surface (`claricle-wasm/src/api.rs`) is unit-tested natively; see
 cargo test -p claricle-wasm
 cargo build -p claricle-wasm --target wasm32-unknown-unknown
 ```
+
+## MCP server
+
+`claricle-mcp/` is the Model Context Protocol server over the hub: a
+library plus the `claricle-mcp` binary serving newline-delimited JSON-RPC
+2.0 over MCP's stdio transport. It exposes four tools — `claricle_formats`
+(the format catalog and the `supports` matrix), `claricle_supports`
+(`{from, to} -> {supported}`), `claricle_convert` (`{bytes_base64, from, to}`
+-> converted `bytes_base64` plus the loss report) and `claricle_conform`
+(`{bytes_base64, format, profile?}` -> diagnostics-v1 report) — with
+structured `isError` tool results mapping the hub's `Unsupported` /
+`Decode` / `Projection` / `Serialize` / `NoConformLens` / `UnknownProfile`
+errors to stable `kind`/`class`/`message` bodies. See
+`claricle-mcp/README.md` for the tool schemas, client configuration and
+examples.
+
+```sh
+cargo test -p claricle-mcp
+cargo build -p claricle-mcp --release
+```

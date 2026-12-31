@@ -1,0 +1,618 @@
+//! End-to-end tests for the claricle MCP server: the dispatch functions
+//! driving real hub conversions and conformance runs, and the
+//! `claricle-mcp` binary exchanging a full JSON-RPC session over stdio.
+
+use std::io::Write;
+use std::process::{Command, Stdio};
+
+use claricle_mcp::base64;
+use claricle_mcp::server::{handle_line, handle_message};
+use claricle_mcp::tools::call_tool;
+use serde_json::{json, Value};
+
+/// A faithful 16x16 SVG: one filled rectangle, no device-space fields and
+/// no content the rasterizer does not model.
+const SIMPLE_SVG: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\">\
+<rect width=\"16\" height=\"16\" fill=\"#000000\"/></svg>";
+
+/// An SVG whose text content the rasterizer does not model: `svg -> png`
+/// fails loudly as a projection error.
+const SVG_WITH_TEXT: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\">\
+<text x=\"1\" y=\"10\">hi</text></svg>";
+
+/// The smallest PDF document the eikogram-pdf writer serializes: a catalog,
+/// a pages node and an empty page (the claricle conform test fixture).
+fn plain_pdf() -> Vec<u8> {
+    use eikogram_pdf::model::{Document, Object, Value};
+
+    let mut document = Document {
+        version: Some("1.7".to_string()),
+        ..Document::default()
+    };
+    document.insert(Object::indirect(
+        Value::Dictionary(vec![
+            (Value::name(b"Type"), Value::name(b"Catalog")),
+            (Value::name(b"Pages"), Value::Reference { oid: 2, gen: 0 }),
+        ]),
+        1,
+        0,
+    ));
+    document.insert(Object::indirect(
+        Value::Dictionary(vec![
+            (Value::name(b"Type"), Value::name(b"Pages")),
+            (
+                Value::name(b"Kids"),
+                Value::Array(vec![Value::Reference { oid: 3, gen: 0 }]),
+            ),
+            (Value::name(b"Count"), Value::Integer(1)),
+        ]),
+        2,
+        0,
+    ));
+    document.insert(Object::indirect(
+        Value::Dictionary(vec![
+            (Value::name(b"Type"), Value::name(b"Page")),
+            (Value::name(b"Parent"), Value::Reference { oid: 2, gen: 0 }),
+            (
+                Value::name(b"MediaBox"),
+                Value::Array(vec![
+                    Value::Integer(0),
+                    Value::Integer(0),
+                    Value::Integer(612),
+                    Value::Integer(792),
+                ]),
+            ),
+            (Value::name(b"Resources"), Value::Dictionary(vec![])),
+        ]),
+        3,
+        0,
+    ));
+    document.trailer = Some(Value::Dictionary(vec![(
+        Value::name(b"Root"),
+        Value::Reference { oid: 1, gen: 0 },
+    )]));
+    eikogram_pdf::to_bytes(&document)
+}
+
+fn request(id: Value, method: &str, params: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
+}
+
+/// Sends a `tools/call` request through the dispatch function and returns
+/// the JSON-RPC response, asserting it carries no protocol-level error.
+fn tool_call_result(name: &str, arguments: Value) -> Value {
+    let response = handle_message(&request(
+        json!(1),
+        "tools/call",
+        json!({ "name": name, "arguments": arguments }),
+    ))
+    .expect("tools/call is a request");
+    assert!(
+        response.get("error").is_none(),
+        "unexpected JSON-RPC error: {response}"
+    );
+    assert_eq!(response["jsonrpc"], "2.0");
+    assert_eq!(response["id"], 1);
+    response["result"].clone()
+}
+
+/// Asserts the tool result is an `isError: true` structured failure and
+/// returns its structured error body.
+fn tool_error(result: &Value) -> &Value {
+    assert_eq!(result["isError"], true, "expected isError: {result}");
+    let body = &result["structuredContent"];
+    assert!(body["kind"].is_string(), "missing kind: {body}");
+    assert!(body["class"].is_string(), "missing class: {body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .is_some_and(|message| !message.is_empty()),
+        "missing message: {body}"
+    );
+    // The text content mirrors the structured error body.
+    let text = result["content"][0]["text"]
+        .as_str()
+        .expect("text content is a string");
+    let parsed: Value = serde_json::from_str(text).expect("text content is JSON");
+    assert_eq!(&parsed, body);
+    body
+}
+
+#[test]
+fn dispatch_initialize_lists_tools_and_pings() {
+    let response = handle_message(&request(
+        json!(1),
+        "initialize",
+        json!({
+            "protocolVersion": "2024-11-05",
+            "capabilities": {},
+            "clientInfo": { "name": "claricle-mcp-test", "version": "1.0" }
+        }),
+    ))
+    .expect("initialize is a request");
+    assert_eq!(response["result"]["protocolVersion"], "2024-11-05");
+    assert_eq!(response["result"]["serverInfo"]["name"], "claricle-mcp");
+    assert_eq!(
+        response["result"]["capabilities"]["tools"]["listChanged"],
+        false
+    );
+
+    // notifications/initialized is a notification: no response.
+    assert!(handle_message(&json!({
+        "jsonrpc": "2.0",
+        "method": "notifications/initialized"
+    }))
+    .is_none());
+
+    let response =
+        handle_message(&request(json!(2), "ping", json!({}))).expect("ping is a request");
+    assert_eq!(response["result"], json!({}));
+
+    let response = handle_message(&request(json!(3), "tools/list", json!({})))
+        .expect("tools/list is a request");
+    let tools = response["result"]["tools"]
+        .as_array()
+        .expect("tools is an array");
+    let names: Vec<&str> = tools
+        .iter()
+        .map(|tool| tool["name"].as_str().expect("tool names are strings"))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "claricle_formats",
+            "claricle_supports",
+            "claricle_convert",
+            "claricle_conform"
+        ]
+    );
+    for tool in tools {
+        assert_eq!(tool["inputSchema"]["type"], "object");
+        assert!(tool["description"].is_string());
+    }
+    let convert = &tools[2];
+    assert_eq!(
+        convert["inputSchema"]["required"],
+        json!(["bytes_base64", "from", "to"])
+    );
+}
+
+#[test]
+fn claricle_formats_lists_formats_and_the_supports_matrix() {
+    let result = tool_call_result("claricle_formats", json!({}));
+    assert_eq!(result["isError"], false);
+    let body = &result["structuredContent"];
+    let formats = body["formats"].as_array().expect("formats is an array");
+    let names: Vec<&str> = formats
+        .iter()
+        .map(|format| format["name"].as_str().expect("format names are strings"))
+        .collect();
+    assert_eq!(
+        names,
+        ["svg", "emf", "cgm", "pdf", "ps", "png", "dib", "qr"]
+    );
+    let matrix = &body["conversion_matrix"];
+    assert_eq!(matrix["svg"]["emf"], true);
+    assert_eq!(matrix["svg"]["png"], true);
+    assert_eq!(matrix["png"]["dib"], true);
+    assert_eq!(matrix["qr"]["svg"], true);
+    assert_eq!(matrix["svg"]["svg"], false);
+    assert_eq!(matrix["png"]["svg"], false);
+}
+
+#[test]
+fn claricle_supports_reports_pairs_and_rejects_unknown_formats() {
+    let result = tool_call_result("claricle_supports", json!({"from": "svg", "to": "emf"}));
+    assert_eq!(result["isError"], false);
+    assert_eq!(result["structuredContent"]["supported"], true);
+
+    let result = tool_call_result("claricle_supports", json!({"from": "png", "to": "svg"}));
+    assert_eq!(result["structuredContent"]["supported"], false);
+
+    let result = tool_call_result("claricle_supports", json!({"from": "svg", "to": "svg"}));
+    assert_eq!(result["structuredContent"]["supported"], false);
+
+    let result = tool_call_result("claricle_supports", json!({"from": " SVG ", "to": "PNG"}));
+    assert_eq!(result["structuredContent"]["supported"], true);
+
+    let result = tool_call_result("claricle_supports", json!({"from": "svg", "to": "bmp"}));
+    let error = tool_error(&result);
+    assert_eq!(error["kind"], "invalid_format");
+    assert_eq!(error["class"], "ArgumentError");
+    assert_eq!(error["input"], "bmp");
+}
+
+#[test]
+fn claricle_convert_svg_to_emf_returns_real_emf_bytes_and_a_faithful_loss() {
+    let result = tool_call_result(
+        "claricle_convert",
+        json!({
+            "bytes_base64": base64::encode(SIMPLE_SVG.as_bytes()),
+            "from": "svg",
+            "to": "emf"
+        }),
+    );
+    assert_eq!(result["isError"], false);
+    let body = &result["structuredContent"];
+    let encoded = body["bytes_base64"]
+        .as_str()
+        .expect("bytes_base64 is a string");
+    let bytes = base64::decode(encoded).expect("converted bytes are base64");
+    assert!(bytes.len() > 44, "EMF output is too short: {}", bytes.len());
+    assert_eq!(&bytes[..4], &[0x01, 0x00, 0x00, 0x00]);
+    assert_eq!(&bytes[40..44], b" EMF");
+    assert_eq!(body["loss"], json!({"faithful": true, "entries": []}));
+
+    // The text content mirrors the structured content.
+    let text = result["content"][0]["text"]
+        .as_str()
+        .expect("text content is a string");
+    let parsed: Value = serde_json::from_str(text).expect("text content is JSON");
+    assert_eq!(&parsed, body);
+}
+
+#[test]
+fn claricle_convert_reports_loud_losses_and_maps_hub_errors() {
+    // SVG -> PDF records omitted device paint: a loud, populated report.
+    let result = tool_call_result(
+        "claricle_convert",
+        json!({
+            "bytes_base64": base64::encode(SIMPLE_SVG.as_bytes()),
+            "from": "svg",
+            "to": "pdf"
+        }),
+    );
+    assert_eq!(result["isError"], false);
+    let body = &result["structuredContent"];
+    let pdf = base64::decode(
+        body["bytes_base64"]
+            .as_str()
+            .expect("bytes_base64 is a string"),
+    )
+    .expect("PDF output is base64");
+    assert!(pdf.starts_with(b"%PDF-"), "not a PDF");
+    assert_eq!(body["loss"]["faithful"], false);
+    let entries = body["loss"]["entries"]
+        .as_array()
+        .expect("loss entries is an array");
+    assert!(!entries.is_empty());
+    assert!(entries
+        .iter()
+        .any(|entry| entry["code"] == "run-device-paint"
+            && entry["detail"]
+                .as_str()
+                .is_some_and(|detail| !detail.is_empty())));
+    for entry in entries {
+        assert!(entry["code"].is_string());
+        assert!(entry["detail"].is_string());
+    }
+
+    // Projection failure: text the rasterizer does not model.
+    let result = tool_call_result(
+        "claricle_convert",
+        json!({
+            "bytes_base64": base64::encode(SVG_WITH_TEXT.as_bytes()),
+            "from": "svg",
+            "to": "png"
+        }),
+    );
+    let error = tool_error(&result);
+    assert_eq!(error["kind"], "projection");
+    assert_eq!(error["class"], "ProjectionError");
+    assert_eq!(error["loss"]["faithful"], false);
+    assert!(!error["loss"]["entries"]
+        .as_array()
+        .expect("loss entries is an array")
+        .is_empty());
+
+    // Unsupported: same-format pair.
+    let result = tool_call_result(
+        "claricle_convert",
+        json!({
+            "bytes_base64": base64::encode(SIMPLE_SVG.as_bytes()),
+            "from": "svg",
+            "to": "svg"
+        }),
+    );
+    let error = tool_error(&result);
+    assert_eq!(error["kind"], "unsupported");
+    assert_eq!(error["class"], "UnsupportedConversion");
+    assert_eq!(error["from"], "svg");
+    assert_eq!(error["to"], "svg");
+
+    // Decode: bytes that are not a PNG.
+    let result = tool_call_result(
+        "claricle_convert",
+        json!({
+            "bytes_base64": base64::encode(b"not a png at all"),
+            "from": "png",
+            "to": "dib"
+        }),
+    );
+    let error = tool_error(&result);
+    assert_eq!(error["kind"], "decode");
+    assert_eq!(error["class"], "DecodeError");
+    assert_eq!(error["format"], "png");
+    assert!(error["detail"].is_string());
+}
+
+#[test]
+fn claricle_conform_on_a_small_pdf_returns_the_diagnostics_v1_report() {
+    let pdf = plain_pdf();
+
+    // Default profile: structural, valid and clean.
+    let result = tool_call_result(
+        "claricle_conform",
+        json!({ "bytes_base64": base64::encode(&pdf), "format": "pdf" }),
+    );
+    assert_eq!(result["isError"], false);
+    let report = &result["structuredContent"];
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["profile"]["id"], "structural");
+    assert_eq!(report["valid"], true);
+    assert_eq!(report["diagnostics"], json!([]));
+
+    // The pdfa4 profile flags the same document.
+    let result = tool_call_result(
+        "claricle_conform",
+        json!({
+            "bytes_base64": base64::encode(&pdf),
+            "format": "pdf",
+            "profile": "pdfa4"
+        }),
+    );
+    assert_eq!(result["isError"], false);
+    let report = &result["structuredContent"];
+    assert_eq!(report["profile"]["id"], "pdf-a-4");
+    assert_eq!(report["valid"], false);
+    let diagnostics = report["diagnostics"]
+        .as_array()
+        .expect("diagnostics is an array");
+    assert!(
+        diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic["kind"] == "PDFA4-001"),
+        "{diagnostics:?}"
+    );
+
+    // A format with no Rust conform lens.
+    let result = tool_call_result(
+        "claricle_conform",
+        json!({ "bytes_base64": base64::encode(SIMPLE_SVG.as_bytes()), "format": "svg" }),
+    );
+    let error = tool_error(&result);
+    assert_eq!(error["kind"], "no_conform_lens");
+    assert_eq!(error["class"], "NoConformLens");
+    assert_eq!(error["format"], "svg");
+
+    // An undefined profile for a lens-backed format.
+    let result = tool_call_result(
+        "claricle_conform",
+        json!({ "bytes_base64": base64::encode(&pdf), "format": "pdf", "profile": "bogus" }),
+    );
+    let error = tool_error(&result);
+    assert_eq!(error["kind"], "unknown_profile");
+    assert_eq!(error["class"], "UnknownProfile");
+    assert_eq!(error["format"], "pdf");
+    assert_eq!(error["profile"], "bogus");
+
+    // Unparseable bytes fail as a decode error.
+    let result = tool_call_result(
+        "claricle_conform",
+        json!({ "bytes_base64": base64::encode(b"not a pdf"), "format": "pdf" }),
+    );
+    let error = tool_error(&result);
+    assert_eq!(error["kind"], "decode");
+    assert_eq!(error["class"], "DecodeError");
+    assert_eq!(error["format"], "pdf");
+}
+
+#[test]
+fn invalid_arguments_and_protocol_errors_are_reported_without_panicking() {
+    // Malformed base64 is a structured tool error.
+    let result = tool_call_result(
+        "claricle_convert",
+        json!({ "bytes_base64": "not base64!!!", "from": "svg", "to": "emf" }),
+    );
+    let error = tool_error(&result);
+    assert_eq!(error["kind"], "invalid_base64");
+    assert_eq!(error["class"], "ArgumentError");
+
+    // Unknown tool: JSON-RPC -32602.
+    let response = handle_message(&request(
+        json!(1),
+        "tools/call",
+        json!({ "name": "claricle_nope", "arguments": {} }),
+    ))
+    .expect("tools/call is a request");
+    assert_eq!(response["error"]["code"], -32602);
+    assert_eq!(response["error"]["message"], "Unknown tool: claricle_nope");
+
+    // Invalid params: missing required argument.
+    let response = handle_message(&request(
+        json!(2),
+        "tools/call",
+        json!({ "name": "claricle_convert", "arguments": { "from": "svg", "to": "emf" } }),
+    ))
+    .expect("tools/call is a request");
+    assert_eq!(response["error"]["code"], -32602);
+
+    // Invalid params: wrong argument type and unknown argument.
+    let response = handle_message(&request(
+        json!(3),
+        "tools/call",
+        json!({ "name": "claricle_supports", "arguments": { "from": 1, "to": "emf" } }),
+    ))
+    .expect("tools/call is a request");
+    assert_eq!(response["error"]["code"], -32602);
+    let response = handle_message(&request(
+        json!(4),
+        "tools/call",
+        json!({ "name": "claricle_supports", "arguments": { "from": "svg", "to": "emf", "x": 1 } }),
+    ))
+    .expect("tools/call is a request");
+    assert_eq!(response["error"]["code"], -32602);
+
+    // Invalid params: arguments is not an object.
+    let response = handle_message(&request(
+        json!(5),
+        "tools/call",
+        json!({ "name": "claricle_formats", "arguments": "no" }),
+    ))
+    .expect("tools/call is a request");
+    assert_eq!(response["error"]["code"], -32602);
+
+    // Unknown method: -32601.
+    let response = handle_message(&request(json!(6), "sampling/createMessage", json!({})))
+        .expect("unknown method is a request");
+    assert_eq!(response["error"]["code"], -32601);
+
+    // Parse error: -32700, id null.
+    let response = handle_line("{not json").expect("a parse error is answered");
+    assert_eq!(response["error"]["code"], -32700);
+    assert!(response["id"].is_null());
+
+    // Blank lines and notifications produce no response.
+    assert!(handle_line("  \t ").is_none());
+    assert!(
+        handle_line("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}").is_none()
+    );
+
+    // The dispatch functions still work after all of the above.
+    let supported = call_tool("claricle_supports", &json!({"from": "svg", "to": "emf"}))
+        .expect("supports succeeds");
+    assert_eq!(supported["supported"], true);
+}
+
+#[test]
+fn stdio_binary_exchanges_a_full_mcp_session() {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_claricle-mcp"))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("claricle-mcp binary starts");
+    let svg_base64 = base64::encode(SIMPLE_SVG.as_bytes());
+    let pdf_base64 = base64::encode(&plain_pdf());
+    let session = [
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2025-03-26",
+                "capabilities": {},
+                "clientInfo": { "name": "claricle-mcp-test", "version": "0.1.0" }
+            }
+        }),
+        json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "ping" }),
+        json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/list" }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "claricle_convert",
+                "arguments": { "bytes_base64": svg_base64, "from": "svg", "to": "emf" }
+            }
+        }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 5,
+            "method": "tools/call",
+            "params": {
+                "name": "claricle_conform",
+                "arguments": { "bytes_base64": pdf_base64, "format": "pdf" }
+            }
+        }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 6,
+            "method": "tools/call",
+            "params": { "name": "claricle_formats", "arguments": {} }
+        }),
+        json!({
+            "jsonrpc": "2.0",
+            "id": 7,
+            "method": "tools/call",
+            "params": {
+                "name": "claricle_convert",
+                "arguments": { "bytes_base64": "!!!", "from": "svg", "to": "emf" }
+            }
+        }),
+    ];
+    {
+        let stdin = child.stdin.as_mut().expect("stdin is piped");
+        for message in &session {
+            writeln!(stdin, "{message}").expect("write request");
+        }
+        writeln!(stdin, "{{not json").expect("write malformed line");
+        stdin.flush().expect("flush requests");
+    }
+    drop(child.stdin.take());
+    let output = child.wait_with_output().expect("claricle-mcp exits");
+    assert!(
+        output.status.success(),
+        "server exited with {:?}: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).expect("stdout is UTF-8");
+    let responses: Vec<Value> = stdout
+        .lines()
+        .map(|line| serde_json::from_str(line).expect("each response line is JSON"))
+        .collect();
+    assert_eq!(responses.len(), 8, "responses: {stdout}");
+
+    assert_eq!(responses[0]["id"], 1);
+    assert_eq!(responses[0]["result"]["protocolVersion"], "2025-03-26");
+    assert_eq!(responses[0]["result"]["serverInfo"]["name"], "claricle-mcp");
+
+    assert_eq!(responses[1]["id"], 2);
+    assert_eq!(responses[1]["result"], json!({}));
+
+    assert_eq!(responses[2]["id"], 3);
+    assert_eq!(
+        responses[2]["result"]["tools"]
+            .as_array()
+            .map(|tools| tools.len()),
+        Some(4)
+    );
+
+    assert_eq!(responses[3]["id"], 4);
+    assert_eq!(responses[3]["result"]["isError"], false);
+    let body = &responses[3]["result"]["structuredContent"];
+    let emf = base64::decode(
+        body["bytes_base64"]
+            .as_str()
+            .expect("bytes_base64 is a string"),
+    )
+    .expect("EMF output is base64");
+    assert_eq!(&emf[40..44], b" EMF");
+    assert_eq!(body["loss"], json!({"faithful": true, "entries": []}));
+
+    assert_eq!(responses[4]["id"], 5);
+    assert_eq!(responses[4]["result"]["isError"], false);
+    assert_eq!(
+        responses[4]["result"]["structuredContent"]["schema_version"],
+        1
+    );
+    assert_eq!(responses[4]["result"]["structuredContent"]["valid"], true);
+
+    assert_eq!(responses[5]["id"], 6);
+    assert_eq!(
+        responses[5]["result"]["structuredContent"]["conversion_matrix"]["svg"]["emf"],
+        true
+    );
+
+    assert_eq!(responses[6]["id"], 7);
+    assert_eq!(responses[6]["result"]["isError"], true);
+    assert_eq!(
+        responses[6]["result"]["structuredContent"]["kind"],
+        "invalid_base64"
+    );
+
+    assert!(responses[7]["id"].is_null());
+    assert_eq!(responses[7]["error"]["code"], -32700);
+}

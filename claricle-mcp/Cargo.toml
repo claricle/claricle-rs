@@ -1,0 +1,30 @@
+[package]
+name = "claricle-mcp"
+version = "0.1.0"
+edition = "2021"
+license = "BSD-2-Clause"
+repository = "https://github.com/claricle/claricle-rs"
+description = "Model Context Protocol (MCP) server for the claricle hub: formats, supports, convert and conform over stdio"
+readme = "README.md"
+keywords = ["mcp", "model-context-protocol", "conversion", "svg", "graphics"]
+categories = ["command-line-utilities", "multimedia::images"]
+# Shipped as a local MCP server binary, not as a crates.io crate.
+publish = false
+
+[lib]
+name = "claricle_mcp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "claricle-mcp"
+path = "src/main.rs"
+
+[dependencies]
+claricle = { path = ".." }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[dev-dependencies]
+# The conform tests mint a small PDF with the eikogram-pdf writer (the same
+# fixture style as claricle's tests/conform.rs).
+eikogram-pdf = "0.1.2"

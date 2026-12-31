@@ -1,0 +1,678 @@
+//! The MCP tool surface over the claricle hub: tool definitions, argument
+//! validation, hub calls and structured error mapping.
+//!
+//! Every tool is a thin, typed wrapper around the hub crate's public API
+//! ([`claricle::supports`], [`claricle::convert`], [`claricle::conform`] and
+//! [`claricle::Format`]). The tools never touch the transport: [`call_tool`]
+//! takes the JSON `arguments` object of a `tools/call` request and returns
+//! the JSON result body (or a [`CallError`] the server maps to either a
+//! JSON-RPC invalid-params error or an `isError` tool result).
+
+use claricle::{Format, LossReport};
+use serde::Serialize;
+use serde_json::{json, Map, Value};
+
+/// The hub's formats in canonical order (the order [`claricle_formats`]
+/// answers in).
+pub const FORMATS: [Format; 8] = [
+    Format::Svg,
+    Format::Emf,
+    Format::Cgm,
+    Format::Pdf,
+    Format::Ps,
+    Format::Png,
+    Format::Dib,
+    Format::Qr,
+];
+
+/// The hub's format names in canonical order: `["svg", "emf", "cgm", "pdf",
+/// "ps", "png", "dib", "qr"]`.
+#[must_use]
+pub fn format_names() -> Vec<&'static str> {
+    FORMATS.iter().map(|format| format.name()).collect()
+}
+
+/// Resolves a format name (`svg`, `emf`, `cgm`, `pdf`, `ps`, `png`, `dib`,
+/// `qr`) to its hub [`Format`]. Matching ignores surrounding whitespace and
+/// case.
+///
+/// # Errors
+///
+/// Returns [`ToolError::InvalidFormat`] for a name that is not a hub format.
+pub fn parse_format(name: &str) -> Result<Format, ToolError> {
+    let normalized = name.trim().to_ascii_lowercase();
+    FORMATS
+        .iter()
+        .copied()
+        .find(|format| format.name() == normalized)
+        .ok_or_else(|| ToolError::InvalidFormat {
+            input: name.to_string(),
+        })
+}
+
+/// One recorded loss as the tool result carries it: `{ code, detail }`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LossEntryView {
+    /// The stable machine-readable loss code.
+    pub code: String,
+    /// The human-readable loss detail.
+    pub detail: String,
+}
+
+/// The loss report as the tool result carries it: `{ faithful, entries }`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct LossView {
+    /// Whether the conversion lost nothing (then `entries` is empty).
+    pub faithful: bool,
+    /// The recorded losses, in projection order.
+    pub entries: Vec<LossEntryView>,
+}
+
+impl LossView {
+    /// Views a hub [`LossReport`] as the tool-facing shape.
+    #[must_use]
+    pub fn from_report(report: &LossReport) -> Self {
+        Self {
+            faithful: report.is_faithful(),
+            entries: report
+                .entries()
+                .iter()
+                .map(|entry| LossEntryView {
+                    code: entry.code.clone(),
+                    detail: entry.detail.clone(),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// A tool definition as `tools/list` advertises it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Tool {
+    /// The tool's stable name (`claricle_convert`, ...).
+    pub name: &'static str,
+    /// What the tool does, for the agent.
+    pub description: &'static str,
+    /// The JSON Schema of the tool's `arguments` object.
+    #[serde(rename = "inputSchema")]
+    pub input_schema: Value,
+}
+
+/// The tools this server exposes, in `tools/list` order.
+#[must_use]
+pub fn definitions() -> Vec<Tool> {
+    vec![
+        Tool {
+            name: "claricle_formats",
+            description: "List the claricle hub's formats (svg, emf, cgm, pdf, ps, png, dib, qr) \
+                          and the supported conversion matrix: for each source format, which \
+                          target formats the hub converts it to.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+            }),
+        },
+        Tool {
+            name: "claricle_supports",
+            description: "Report whether the claricle hub supports converting from one format to \
+                          another. Same-format pairs and raster-to-vector tracing answer false.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "from": {
+                        "type": "string",
+                        "description": "Source format name: svg, emf, cgm, pdf, ps, png, dib or qr (case-insensitive)."
+                    },
+                    "to": {
+                        "type": "string",
+                        "description": "Target format name: svg, emf, cgm, pdf, ps, png, dib or qr (case-insensitive)."
+                    }
+                },
+                "required": ["from", "to"],
+                "additionalProperties": false
+            }),
+        },
+        Tool {
+            name: "claricle_convert",
+            description: "Convert bytes from one claricle format to another through the hub's \
+                          super-models (Eikogram Drawing, Eikopixel Surface, Eikomatrix Symbol). \
+                          Returns the converted bytes as standard base64 and the loss report \
+                          (faithful, or loud with loss entries).",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "bytes_base64": {
+                        "type": "string",
+                        "description": "Input file bytes, standard base64 (RFC 4648, with or without padding)."
+                    },
+                    "from": {
+                        "type": "string",
+                        "description": "Source format name: svg, emf, cgm, pdf, ps, png, dib or qr (case-insensitive)."
+                    },
+                    "to": {
+                        "type": "string",
+                        "description": "Target format name: svg, emf, cgm, pdf, ps, png, dib or qr (case-insensitive)."
+                    }
+                },
+                "required": ["bytes_base64", "from", "to"],
+                "additionalProperties": false
+            }),
+        },
+        Tool {
+            name: "claricle_conform",
+            description:
+                "Run the Rust conformance lens for a format and return the diagnostics-v1 \
+                          report. Formats with a lens: pdf (profiles pdfa4, pdfua2, wtpdf; default \
+                          structural) and cgm (profile webcgm21). Other formats answer a \
+                          no_conform_lens error, never a fake pass.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "bytes_base64": {
+                        "type": "string",
+                        "description": "Input file bytes, standard base64 (RFC 4648, with or without padding)."
+                    },
+                    "format": {
+                        "type": "string",
+                        "description": "Format name: pdf, cgm, svg, emf, ps, png, dib or qr (case-insensitive)."
+                    },
+                    "profile": {
+                        "type": "string",
+                        "description": "Optional conformance profile name; omit to run the lens's default profile."
+                    }
+                },
+                "required": ["bytes_base64", "format"],
+                "additionalProperties": false
+            }),
+        },
+    ]
+}
+
+/// A tool-level failure, reported to the agent as an `isError` tool result
+/// whose structured content carries stable `kind`, `class` and `message`
+/// (plus the variant's own fields).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ToolError {
+    /// A hub conversion or conformance failure.
+    Hub(claricle::Error),
+    /// A format name that does not name a hub format.
+    InvalidFormat {
+        /// The name as the caller supplied it.
+        input: String,
+    },
+    /// `bytes_base64` is not valid standard base64.
+    InvalidBase64 {
+        /// Why the base64 decoding failed.
+        detail: String,
+    },
+    /// A report could not be rendered as JSON (never expected in practice).
+    Internal {
+        /// What failed.
+        detail: String,
+    },
+}
+
+impl ToolError {
+    /// Stable machine-readable kind: `unsupported`, `decode`, `projection`,
+    /// `serialize`, `no_conform_lens`, `unknown_profile`, `invalid_format`,
+    /// `invalid_base64` or `internal`.
+    #[must_use]
+    pub fn kind(&self) -> &'static str {
+        match self {
+            ToolError::Hub(claricle::Error::Unsupported { .. }) => "unsupported",
+            ToolError::Hub(claricle::Error::Decode { .. }) => "decode",
+            ToolError::Hub(claricle::Error::Projection { .. }) => "projection",
+            ToolError::Hub(claricle::Error::Serialize { .. }) => "serialize",
+            ToolError::Hub(claricle::Error::NoConformLens { .. }) => "no_conform_lens",
+            ToolError::Hub(claricle::Error::UnknownProfile { .. }) => "unknown_profile",
+            ToolError::InvalidFormat { .. } => "invalid_format",
+            ToolError::InvalidBase64 { .. } => "invalid_base64",
+            ToolError::Internal { .. } => "internal",
+        }
+    }
+
+    /// The JSON error `class`, matching the claricle-ffi/wasm error-body
+    /// classes: `UnsupportedConversion`, `DecodeError`, `ProjectionError`,
+    /// `SerializeError`, `NoConformLens`, `UnknownProfile`, `ArgumentError`
+    /// or `InternalError`.
+    #[must_use]
+    pub fn class_name(&self) -> &'static str {
+        match self {
+            ToolError::Hub(claricle::Error::Unsupported { .. }) => "UnsupportedConversion",
+            ToolError::Hub(claricle::Error::Decode { .. }) => "DecodeError",
+            ToolError::Hub(claricle::Error::Projection { .. }) => "ProjectionError",
+            ToolError::Hub(claricle::Error::Serialize { .. }) => "SerializeError",
+            ToolError::Hub(claricle::Error::NoConformLens { .. }) => "NoConformLens",
+            ToolError::Hub(claricle::Error::UnknownProfile { .. }) => "UnknownProfile",
+            ToolError::InvalidFormat { .. } => "ArgumentError",
+            ToolError::InvalidBase64 { .. } => "ArgumentError",
+            ToolError::Internal { .. } => "InternalError",
+        }
+    }
+
+    /// The structured error body: `class`, `kind`, `message`, and the
+    /// variant's own fields — `from`/`to` for unsupported pairs,
+    /// `format`/`detail` for decode and serialize failures, `loss` (the
+    /// [`LossView`] object) for a projection failure, `format` for a missing
+    /// lens, `format`/`profile` for an unknown profile, `input` for an
+    /// unknown format name, `detail` for invalid base64 or an internal error.
+    #[must_use]
+    pub fn to_json(&self) -> Value {
+        let mut body = Map::new();
+        body.insert("class".into(), self.class_name().into());
+        body.insert("kind".into(), self.kind().into());
+        body.insert("message".into(), self.to_string().into());
+        match self {
+            ToolError::Hub(claricle::Error::Unsupported { from, to }) => {
+                body.insert("from".into(), from.name().into());
+                body.insert("to".into(), to.name().into());
+            }
+            ToolError::Hub(claricle::Error::Decode { format, detail })
+            | ToolError::Hub(claricle::Error::Serialize { format, detail }) => {
+                body.insert("format".into(), format.name().into());
+                body.insert("detail".into(), detail.clone().into());
+            }
+            ToolError::Hub(claricle::Error::Projection { loss }) => {
+                body.insert("loss".into(), loss_view_json(loss));
+            }
+            ToolError::Hub(claricle::Error::NoConformLens { format }) => {
+                body.insert("format".into(), format.name().into());
+            }
+            ToolError::Hub(claricle::Error::UnknownProfile { format, profile }) => {
+                body.insert("format".into(), format.name().into());
+                body.insert("profile".into(), profile.clone().into());
+            }
+            ToolError::InvalidFormat { input } => {
+                body.insert("input".into(), input.clone().into());
+            }
+            ToolError::InvalidBase64 { detail } | ToolError::Internal { detail } => {
+                body.insert("detail".into(), detail.clone().into());
+            }
+        }
+        Value::Object(body)
+    }
+}
+
+fn loss_view_json(loss: &LossReport) -> Value {
+    serde_json::to_value(LossView::from_report(loss)).unwrap_or_else(|error| {
+        json!({
+            "faithful": loss.is_faithful(),
+            "entries": [],
+            "serialization_error": error.to_string(),
+        })
+    })
+}
+
+impl std::fmt::Display for ToolError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ToolError::Hub(error) => error.fmt(formatter),
+            ToolError::InvalidFormat { input } => write!(
+                formatter,
+                "unknown format `{input}`; known formats: {}",
+                format_names().join(", ")
+            ),
+            ToolError::InvalidBase64 { detail } => {
+                write!(formatter, "invalid base64 in `bytes_base64`: {detail}")
+            }
+            ToolError::Internal { detail } => write!(formatter, "internal error: {detail}"),
+        }
+    }
+}
+
+impl std::error::Error for ToolError {}
+
+impl From<claricle::Error> for ToolError {
+    fn from(error: claricle::Error) -> Self {
+        ToolError::Hub(error)
+    }
+}
+
+/// A `tools/call` failure: either a protocol-level error (unknown tool or
+/// invalid arguments, mapped to JSON-RPC `-32602`) or a tool-level
+/// [`ToolError`] (mapped to an `isError` tool result with structured
+/// content).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CallError {
+    /// The tool name is not one this server exposes.
+    UnknownTool(String),
+    /// The `arguments` object is missing a required argument, carries an
+    /// unknown argument, or has a value of the wrong JSON type.
+    InvalidParams(String),
+    /// The tool ran and failed (hub error or invalid domain value).
+    Tool(ToolError),
+}
+
+impl From<ToolError> for CallError {
+    fn from(error: ToolError) -> Self {
+        CallError::Tool(error)
+    }
+}
+
+impl From<claricle::Error> for CallError {
+    fn from(error: claricle::Error) -> Self {
+        CallError::Tool(ToolError::Hub(error))
+    }
+}
+
+/// Calls the named tool with its JSON `arguments` value and returns the
+/// result body (the value placed in the tool result's `structuredContent`).
+///
+/// # Errors
+///
+/// Returns [`CallError::UnknownTool`] for a tool this server does not
+/// expose, [`CallError::InvalidParams`] for an `arguments` value that is
+/// not an object, has an unknown key, is missing a required key or has a
+/// value of the wrong JSON type, and [`CallError::Tool`] for a hub or
+/// domain failure.
+pub fn call_tool(name: &str, arguments: &Value) -> Result<Value, CallError> {
+    let empty = Map::new();
+    let arguments = match arguments {
+        Value::Object(map) => map,
+        Value::Null => &empty,
+        _ => {
+            return Err(CallError::InvalidParams(
+                "arguments must be a JSON object".into(),
+            ))
+        }
+    };
+    match name {
+        "claricle_formats" => {
+            check_arguments(arguments, &[])?;
+            Ok(formats_payload())
+        }
+        "claricle_supports" => {
+            check_arguments(arguments, &["from", "to"])?;
+            let from = parse_format(required_string(arguments, "from")?)?;
+            let to = parse_format(required_string(arguments, "to")?)?;
+            Ok(json!({ "supported": claricle::supports(from, to) }))
+        }
+        "claricle_convert" => {
+            check_arguments(arguments, &["bytes_base64", "from", "to"])?;
+            let bytes = decode_bytes_argument(arguments)?;
+            let from = parse_format(required_string(arguments, "from")?)?;
+            let to = parse_format(required_string(arguments, "to")?)?;
+            let (converted, loss) = claricle::convert(&bytes, from, to)?;
+            Ok(json!({
+                "bytes_base64": crate::base64::encode(&converted),
+                "loss": LossView::from_report(&loss),
+            }))
+        }
+        "claricle_conform" => {
+            check_arguments(arguments, &["bytes_base64", "format", "profile"])?;
+            let bytes = decode_bytes_argument(arguments)?;
+            let format = parse_format(required_string(arguments, "format")?)?;
+            let profile = optional_string(arguments, "profile")?;
+            let report = claricle::conform(&bytes, format, profile)?;
+            let value = serde_json::from_str(&report.to_json()).map_err(|error| {
+                CallError::Tool(ToolError::Internal {
+                    detail: format!("cannot render the diagnostics-v1 report as JSON: {error}"),
+                })
+            })?;
+            Ok(value)
+        }
+        _ => Err(CallError::UnknownTool(name.to_string())),
+    }
+}
+
+/// The `claricle_formats` result: the format catalog plus the full
+/// `claricle::supports` matrix.
+fn formats_payload() -> Value {
+    let formats: Vec<Value> = FORMATS
+        .iter()
+        .map(|format| {
+            let kind = if format.is_vector() {
+                "vector"
+            } else if format.is_raster() {
+                "raster"
+            } else {
+                "matrix"
+            };
+            json!({
+                "name": format.name(),
+                "kind": kind,
+                "conform_lens": format.has_conform_lens(),
+            })
+        })
+        .collect();
+    let mut matrix = Map::new();
+    for from in FORMATS {
+        let mut row = Map::new();
+        for to in FORMATS {
+            row.insert(
+                to.name().to_string(),
+                Value::Bool(claricle::supports(from, to)),
+            );
+        }
+        matrix.insert(from.name().to_string(), Value::Object(row));
+    }
+    json!({
+        "formats": formats,
+        "conversion_matrix": matrix,
+    })
+}
+
+fn check_arguments(arguments: &Map<String, Value>, allowed: &[&str]) -> Result<(), CallError> {
+    for key in arguments.keys() {
+        if !allowed.contains(&key.as_str()) {
+            let allowed_list = if allowed.is_empty() {
+                "none".to_string()
+            } else {
+                allowed.join(", ")
+            };
+            return Err(CallError::InvalidParams(format!(
+                "unknown argument `{key}`; allowed arguments: {allowed_list}"
+            )));
+        }
+    }
+    Ok(())
+}
+
+fn required_string<'a>(arguments: &'a Map<String, Value>, key: &str) -> Result<&'a str, CallError> {
+    match arguments.get(key) {
+        None => Err(CallError::InvalidParams(format!(
+            "missing required argument `{key}`"
+        ))),
+        Some(Value::String(value)) => Ok(value),
+        Some(_) => Err(CallError::InvalidParams(format!(
+            "argument `{key}` must be a string"
+        ))),
+    }
+}
+
+fn optional_string<'a>(
+    arguments: &'a Map<String, Value>,
+    key: &str,
+) -> Result<Option<&'a str>, CallError> {
+    match arguments.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) => Ok(Some(value)),
+        Some(_) => Err(CallError::InvalidParams(format!(
+            "argument `{key}` must be a string"
+        ))),
+    }
+}
+
+fn decode_bytes_argument(arguments: &Map<String, Value>) -> Result<Vec<u8>, CallError> {
+    let encoded = required_string(arguments, "bytes_base64")?;
+    crate::base64::decode(encoded).map_err(|error| {
+        CallError::Tool(ToolError::InvalidBase64 {
+            detail: error.to_string(),
+        })
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn definitions_cover_the_hub_tools() {
+        let names: Vec<&str> = definitions().iter().map(|tool| tool.name).collect();
+        assert_eq!(
+            names,
+            [
+                "claricle_formats",
+                "claricle_supports",
+                "claricle_convert",
+                "claricle_conform"
+            ]
+        );
+        for tool in definitions() {
+            assert_eq!(tool.input_schema["type"], "object", "{}", tool.name);
+            assert!(!tool.description.is_empty(), "{}", tool.name);
+        }
+    }
+
+    #[test]
+    fn format_names_are_the_hub_formats() {
+        assert_eq!(
+            format_names(),
+            ["svg", "emf", "cgm", "pdf", "ps", "png", "dib", "qr"]
+        );
+        assert_eq!(
+            parse_format(" SVG ").expect("case-insensitive"),
+            Format::Svg
+        );
+        let error = parse_format("bmp").expect_err("bmp is not a hub format");
+        assert_eq!(error.kind(), "invalid_format");
+        assert_eq!(error.class_name(), "ArgumentError");
+        assert_eq!(error.to_json()["input"], "bmp");
+    }
+
+    #[test]
+    fn formats_payload_lists_the_supports_matrix() {
+        let payload =
+            call_tool("claricle_formats", &json!({})).expect("formats takes no arguments");
+        let matrix = &payload["conversion_matrix"];
+        assert_eq!(matrix["svg"]["emf"], true);
+        assert_eq!(matrix["svg"]["png"], true);
+        assert_eq!(matrix["png"]["dib"], true);
+        assert_eq!(matrix["qr"]["svg"], true);
+        assert_eq!(matrix["svg"]["svg"], false);
+        assert_eq!(matrix["png"]["svg"], false);
+        let names: Vec<&str> = payload["formats"]
+            .as_array()
+            .expect("formats is an array")
+            .iter()
+            .map(|format| format["name"].as_str().expect("format names are strings"))
+            .collect();
+        assert_eq!(names, format_names());
+        let pdf = payload["formats"]
+            .as_array()
+            .expect("formats is an array")
+            .iter()
+            .find(|format| format["name"] == "pdf")
+            .expect("pdf is listed");
+        assert_eq!(pdf["kind"], "vector");
+        assert_eq!(pdf["conform_lens"], true);
+        let svg = payload["formats"]
+            .as_array()
+            .expect("formats is an array")
+            .iter()
+            .find(|format| format["name"] == "svg")
+            .expect("svg is listed");
+        assert_eq!(svg["kind"], "vector");
+        assert_eq!(svg["conform_lens"], false);
+        let qr = payload["formats"]
+            .as_array()
+            .expect("formats is an array")
+            .iter()
+            .find(|format| format["name"] == "qr")
+            .expect("qr is listed");
+        assert_eq!(qr["kind"], "matrix");
+    }
+
+    #[test]
+    fn argument_validation_rejects_missing_unknown_and_mistyped_arguments() {
+        assert_eq!(
+            call_tool("claricle_supports", &json!({"from": "svg"})),
+            Err(CallError::InvalidParams(
+                "missing required argument `to`".into()
+            ))
+        );
+        assert_eq!(
+            call_tool("claricle_supports", &json!({"from": 1, "to": "emf"})),
+            Err(CallError::InvalidParams(
+                "argument `from` must be a string".into()
+            ))
+        );
+        assert_eq!(
+            call_tool(
+                "claricle_supports",
+                &json!({"from": "svg", "to": "emf", "extra": true})
+            ),
+            Err(CallError::InvalidParams(
+                "unknown argument `extra`; allowed arguments: from, to".into()
+            ))
+        );
+        assert_eq!(
+            call_tool("claricle_formats", &json!({"x": 1})),
+            Err(CallError::InvalidParams(
+                "unknown argument `x`; allowed arguments: none".into()
+            ))
+        );
+        assert_eq!(
+            call_tool("claricle_formats", &json!([])),
+            Err(CallError::InvalidParams(
+                "arguments must be a JSON object".into()
+            ))
+        );
+        assert_eq!(
+            call_tool(
+                "claricle_conform",
+                &json!({"bytes_base64": "AA==", "format": "pdf", "profile": 3})
+            ),
+            Err(CallError::InvalidParams(
+                "argument `profile` must be a string".into()
+            ))
+        );
+    }
+
+    #[test]
+    fn unknown_tool_is_a_call_error() {
+        assert_eq!(
+            call_tool("claricle_nope", &json!({})),
+            Err(CallError::UnknownTool("claricle_nope".into()))
+        );
+    }
+
+    #[test]
+    fn malformed_base64_is_a_structured_tool_error() {
+        let error = call_tool(
+            "claricle_convert",
+            &json!({"bytes_base64": "not base64!!!", "from": "svg", "to": "emf"}),
+        )
+        .expect_err("malformed base64 fails");
+        let CallError::Tool(error) = error else {
+            panic!("expected a tool error, got {error:?}");
+        };
+        assert_eq!(error.kind(), "invalid_base64");
+        assert_eq!(error.class_name(), "ArgumentError");
+        let body = error.to_json();
+        assert_eq!(body["class"], "ArgumentError");
+        assert_eq!(body["kind"], "invalid_base64");
+        assert!(body["message"]
+            .as_str()
+            .expect("message is a string")
+            .contains("base64"));
+        assert!(body["detail"].is_string());
+    }
+
+    #[test]
+    fn conform_profile_null_is_the_default_profile() {
+        // Without a profile the CGM lens rejects garbage as a decode error,
+        // not a profile/type error: `profile: null` means "omit".
+        let garbage = crate::base64::encode(b"not a cgm at all");
+        let error = call_tool(
+            "claricle_conform",
+            &json!({"bytes_base64": garbage, "format": "cgm", "profile": null}),
+        )
+        .expect_err("garbage CGM input fails to decode");
+        let CallError::Tool(error) = error else {
+            panic!("expected a tool error, got {error:?}");
+        };
+        assert_eq!(error.kind(), "decode");
+    }
+}
