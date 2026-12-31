@@ -416,10 +416,12 @@ returns the diagnostics-v1 report object; formats without a lens throw
 `NoConformLens`, an unknown profile `UnknownProfile`. `repair(bytes, format)`
 returns `{ bytes: Uint8Array, fixes: [{ code, message, details }], changed }`
 for SVG (`svg.illegal_character_removed`, `svg.xml_declaration_position`,
-`svg.namespace_declaration_added`, `viewbox_generation`); a no-op returns the
-input bytes verbatim, a non-SVG format throws `NoRepair` (`kind: "no_repair"`)
-and malformed SVG throws `DecodeError`. See `claricle-wasm/README.md` for the
-complete error table and loss codes.
+`svg.namespace_declaration_added`, `lucid_namespace_fix`, `remove_external_css`,
+`style_promotion`, `enable_background_removal`, `inkscape_namespace_removal`,
+`viewbox_generation` — the pre-pass plus the safe Ruby remediation allowlist);
+a no-op returns the input bytes verbatim, a non-SVG format throws `NoRepair`
+(`kind: "no_repair"`) and malformed SVG throws `DecodeError`. See
+`claricle-wasm/README.md` for the complete error table and loss codes.
 
 ### Size and build
 

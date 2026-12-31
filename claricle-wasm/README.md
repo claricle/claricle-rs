@@ -140,12 +140,19 @@ The `web` output is plain ES modules (`claricle_wasm.js` + `claricle_wasm_bg.was
   characters removed), `svg.xml_declaration_position` (leading whitespace
   before an XML declaration removed), `svg.namespace_declaration_added`
   (missing or empty root SVG namespace declaration added for a default or
-  prefixed `svg` root), and `viewbox_generation` (a root `svg` with `width`
-  and `height` and a missing/empty `viewBox` gets `viewBox="0 0 W H"`). A
-  no-op repair returns the input bytes verbatim (`changed: false`,
-  `fixes: []`). A non-SVG format throws `NoRepair` (`kind: "no_repair"`,
-  `format`); malformed SVG throws `DecodeError`; an unknown format name
-  throws `ArgumentError` (`kind: "invalid_format"`).
+  prefixed `svg` root), `lucid_namespace_fix` (lucid namespace attributes
+  and unused declaration removed), `remove_external_css` (external
+  stylesheet links, `@import` rules and `style`-attribute `url()`
+  references removed), `style_promotion` (promotable style properties
+  promoted to attributes), `enable_background_removal` (`enable-background`
+  removed), `inkscape_namespace_removal` (Inkscape namespace attributes
+  and unused declaration removed), and `viewbox_generation` (a root `svg`
+  with `width` and `height` and a missing/empty `viewBox` gets
+  `viewBox="0 0 W H"`; a malformed `viewBox` is repaired to its numeric
+  values). A no-op repair returns the input bytes verbatim (`changed:
+  false`, `fixes: []`). A non-SVG format throws `NoRepair` (`kind:
+  "no_repair"`, `format`); malformed SVG throws `DecodeError`; an unknown
+  format name throws `ArgumentError` (`kind: "invalid_format"`).
 
 ### Loss report semantics
 
