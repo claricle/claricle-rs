@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- WMF as a source format: Format::Wmf converts WMF -> SVG, EMF, CGM, PDF,
+  PS, PNG, DIB and QR through the eikogram-emf 0.1.1 WMF playback with
+  composed loss reports; target-WMF is unsupported.
+- PostScript conformance in the hub: claricle::conform for Format::Ps runs
+  the eikogram-ps 0.1.6 lens with profiles postscript-level-1/2/3 (EPS
+  binary wrappers unwrapped; language level resolved from %%LanguageLevel).
+- Conversion coverage ledger extended to 9 formats / 81 rows (64 supported,
+  17 unsupported) with updated matrix gate tests, MCP and wasm surfaces.
+
+### Added
+
 - Raster -> vector conversions in the hub: Png/Dib -> Svg/Emf/Cgm/Pdf/Ps now
   trace through the eikogram 0.1.4 `tracing` feature (eikopixel Surface ->
   eikogram Drawing) and compose through the existing vector target lanes,
