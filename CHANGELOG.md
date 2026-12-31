@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Raster codec formats in the hub: Format::Jpeg, Format::Webp, Format::Tiff,
+  Format::Gif and Format::Bmp (eikopixel 0.2 Surface lane over the
+  eikopixel-jpeg/webp/tiff/gif/bmp 0.1.0 codecs). Hub matrix is now 14
+  formats / 196 ordered pairs (169 supported): vector -> all raster targets,
+  raster -> vector tracing, raster <-> raster, QR <-> raster. Coverage
+  ledger regenerated (124 faithful, 26 lossy, 19 refused, 27 unsupported)
+  with MCP and wasm surfaces updated.
+
+### Added
+
 - WMF as a source format: Format::Wmf converts WMF -> SVG, EMF, CGM, PDF,
   PS, PNG, DIB and QR through the eikogram-emf 0.1.1 WMF playback with
   composed loss reports; target-WMF is unsupported.
