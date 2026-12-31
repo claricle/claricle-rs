@@ -17,7 +17,8 @@ loud).
 
 `claricle::conform` composes the Rust conformance lenses folded into the
 format crates (`eikogram_pdf::conform`, `eikogram_cgm::conform`,
-`eikogram_ps::conform`, `eikogram_svg::conform`) and returns the
+`eikogram_ps::conform`, `eikogram_svg::conform`) and the hub's own PNG
+chunk-walk lens (`claricle::png_conform`), and returns the
 diagnostics-v1 `lens_core::Report` (claricle/claricle#172):
 
 ```rust
@@ -34,9 +35,10 @@ for diagnostic in report.diagnostics() {
 | `cgm` | `eikogram-cgm` (`conform` module) | `webcgm21` (`webcgm21`) |
 | `ps` | `eikogram-ps` (`conform` module) | `postscript-level-1`, `postscript-level-2`, `postscript-level-3` (the source's `%%LanguageLevel`, Level 3 when absent or outside 1..3) |
 | `svg` | `eikogram-svg` (`conform` module) | `svg_2_secure_static`, alias `svg-secure-static` (`svg_2_secure_static`) |
+| `png` | `claricle` (`png_conform` module) | `png`, aliases `png-1.2` and `png1` (`png`; report profile id `png-1.2`) |
 
 `profile: None` runs the lens's default profile. A format with no Rust
-conformance lens (EMF, WMF, PNG, DIB, JPEG, WEBP, TIFF, GIF, BMP, AVIF,
+conformance lens (EMF, WMF, DIB, JPEG, WEBP, TIFF, GIF, BMP, AVIF,
 JXL, HEIC, QR) answers
 `Error::NoConformLens` — never a fake pass; an undefined profile answers
 `Error::UnknownProfile`, and unparseable bytes `Error::Decode`. For
@@ -52,7 +54,28 @@ external-reference requirement flags references to another document, a local
 file, the network or a URN (`svg2.secure_static.external_reference`), while
 same-document fragments and self-contained `image/png`, `image/jpeg` and
 `image/svg+xml` data URLs pass. Malformed XML, invalid UTF-8, a NUL byte or
-a non-`svg` root element answers `Error::Decode`. The report
+a non-`svg` root element answers `Error::Decode`.
+
+For PNG, the hub's own lens walks the chunk tree directly (signature,
+chunk length/type/data/CRC-32, IHDR, PLTE, IDAT, IEND, tRNS, chunk naming
+and ordering, unknown critical chunks, and the basic `acTL`/`fcTL`/`fdAT`
+APNG rules). The report producer is `claricle` at the hub crate's version
+and the profile id is `png-1.2`; the lens never inflates IDAT data, and its
+requirements are bounded (256 MiB input, 1,000,000 chunks, 64 Mi pixels,
+10,000 diagnostics — each bound reports a `policy` diagnostic). A non-PNG
+signature is a finding in the returned report (`all.signature.unknown`, or
+`png.signature.unsupported` for an MNG/JNG datastream), never
+`Error::Decode`: every byte input yields a diagnostics report. Requirement
+ids follow the eikopixel-png diagnostics catalog (`all.signature.unknown`,
+`all.chunk.*`, `png.IHDR.*`, `png.PLTE.*`, `png.IDAT.*`, `png.IEND.*`,
+`png.tRNS.*`, `png.chunk.unknown-critical`, `apng.acTL.*`, `apng.fcTL.*`,
+`apng.fdAT.*`) plus same-shape additions for rules the catalog does not
+define yet (`png.PLTE.missing`, `png.IDAT.contiguous`,
+`png.IHDR.single-instance`, `png.chunk.crc`, `png.chunk.type-characters`,
+`png.chunk.reserved-bit`, `png.IHDR.pixel-limit`, and the lens limits); the
+full list is `claricle::png_conform::known_requirement_ids()`.
+
+The report
 is the diagnostics-v1 model of `eikogram::diagnostics` (formerly the
 standalone lens-core crate), re-exported here as `claricle::lens_core`; it
 is the same wire model the Ruby lens gems return (`claricle/lens_core`).
@@ -422,7 +445,8 @@ throw `ArgumentError`, same-format pairs `UnsupportedConversion`, bad input
 `pdfa4`, `pdfua2`, `wtpdf`, default `structural`; `cgm`: `webcgm21`; `ps`:
 `postscript-level-1`, `postscript-level-2`, `postscript-level-3`, default
 from the source's `%%LanguageLevel`; `svg`: `svg_2_secure_static`, alias
-`svg-secure-static`, default `svg_2_secure_static`) and
+`svg-secure-static`, default `svg_2_secure_static`; `png`: `png`, aliases
+`png-1.2` and `png1`, default `png`, report profile id `png-1.2`) and
 returns the diagnostics-v1 report object; formats without a lens throw
 `NoConformLens`, an unknown profile `UnknownProfile`. `repair(bytes, format)`
 returns `{ bytes: Uint8Array, fixes: [{ code, message, details }], changed }`
@@ -437,7 +461,7 @@ a no-op returns the input bytes verbatim, a non-SVG format throws `NoRepair`
 ### Size and build
 
 The single `claricle_wasm_bg.wasm` contains the whole hub (all format
-models, the raster/tracing lanes and the PDF/CGM/PostScript/SVG conformance
+models, the raster/tracing lanes and the PDF/CGM/PostScript/SVG/PNG conformance
 lenses) with no
 per-format tree shaking (`claricle_wasm_bg.wasm` was 2.41 MiB after
 wasm-bindgen and 2.05 MiB after optional `wasm-opt -Oz` in the 0.1.0 build;

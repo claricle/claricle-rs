@@ -143,8 +143,10 @@ pub fn convert(bytes: &[u8], from: &str, to: &str) -> Result<ConvertOutput, Wasm
 /// The lenses composed are `pdf` (`pdfa4`, `pdfua2`, `wtpdf`; default
 /// `structural`), `cgm` (`webcgm21`), `ps` (`postscript-level-1`,
 /// `postscript-level-2`, `postscript-level-3`; default from the source's
-/// `%%LanguageLevel`) and `svg` (`svg_2_secure_static`, alias
-/// `svg-secure-static`; default `svg_2_secure_static`).
+/// `%%LanguageLevel`), `svg` (`svg_2_secure_static`, alias
+/// `svg-secure-static`; default `svg_2_secure_static`) and `png` (`png`,
+/// aliases `png-1.2` and `png1`; default `png`; report profile id
+/// `png-1.2`).
 pub fn conform(
     bytes: &[u8],
     format: &str,
@@ -721,6 +723,44 @@ mod tests {
         assert_eq!(unknown.class_name(), "UnknownProfile");
         assert_eq!(unknown.to_json()["format"], "svg");
         assert_eq!(unknown.to_json()["profile"], "svg3-secure");
+    }
+
+    #[test]
+    fn conform_on_png_returns_a_diagnostics_v1_report() {
+        let (png, _) = claricle::convert(
+            SIMPLE_SVG.as_bytes(),
+            claricle::Format::Svg,
+            claricle::Format::Png,
+        )
+        .expect("svg -> png converts");
+        let report = conform(&png, "png", None).expect("the PNG lens runs");
+        assert_eq!(report.schema_version, 1);
+        assert_eq!(report.producer.name, "claricle");
+        assert_eq!(report.profile.id, "png-1.2");
+        assert!(report.is_valid());
+        assert!(report.diagnostics().is_empty());
+
+        for alias in ["png", "png-1.2", "png1"] {
+            let named = conform(&png, "png", Some(alias)).expect("the PNG profile alias runs");
+            assert_eq!(named, report, "{alias}");
+        }
+
+        // A corrupted IHDR CRC is a report finding: byte 29 is the first
+        // CRC byte of the IHDR chunk that starts at offset 8.
+        let mut corrupt = png.clone();
+        corrupt[29] ^= 0xff;
+        let report = conform(&corrupt, "png", None).expect("the PNG lens runs on a bad CRC");
+        assert!(!report.is_valid());
+        let diagnostic = report.diagnostics().first().expect("one finding");
+        assert_eq!(diagnostic.requirement_id, "png.IHDR.crc");
+        assert_eq!(diagnostic.code, "integrity");
+
+        let unknown = conform(&png, "png", Some("not-a-profile"))
+            .expect_err("not-a-profile is not a PNG profile");
+        assert_eq!(unknown.kind(), "unknown_profile");
+        assert_eq!(unknown.class_name(), "UnknownProfile");
+        assert_eq!(unknown.to_json()["format"], "png");
+        assert_eq!(unknown.to_json()["profile"], "not-a-profile");
     }
 
     #[test]

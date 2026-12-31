@@ -275,6 +275,12 @@ fn claricle_formats_lists_formats_and_the_supports_matrix() {
         .expect("jpeg is listed");
     assert_eq!(jpeg["kind"], "raster");
     assert_eq!(jpeg["conform_lens"], false);
+    let png = formats
+        .iter()
+        .find(|format| format["name"] == "png")
+        .expect("png is listed");
+    assert_eq!(png["kind"], "raster");
+    assert_eq!(png["conform_lens"], true);
     for name in ["avif", "jxl", "heic"] {
         let format = formats
             .iter()
@@ -992,4 +998,71 @@ fn stdio_binary_exchanges_a_full_mcp_session() {
 
     assert!(responses[7]["id"].is_null());
     assert_eq!(responses[7]["error"]["code"], -32700);
+}
+
+#[test]
+fn claricle_conform_on_png_returns_the_png_12_report() {
+    // The PNG conform fixture: the SIMPLE_SVG rasterized through the hub.
+    let (png, _) = claricle::convert(
+        SIMPLE_SVG.as_bytes(),
+        claricle::Format::Svg,
+        claricle::Format::Png,
+    )
+    .expect("svg -> png converts");
+    let result = tool_call_result(
+        "claricle_conform",
+        json!({ "bytes_base64": base64::encode(&png), "format": "png" }),
+    );
+    assert_eq!(result["isError"], false);
+    let report = &result["structuredContent"];
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["producer"]["name"], "claricle");
+    assert_eq!(report["profile"]["id"], "png-1.2");
+    assert_eq!(report["valid"], true);
+    assert_eq!(report["diagnostics"], json!([]));
+
+    // The alias names the same profile; the default is the profile `png`.
+    for profile in ["png", "png-1.2", "png1"] {
+        let result = tool_call_result(
+            "claricle_conform",
+            json!({
+                "bytes_base64": base64::encode(&png),
+                "format": "png",
+                "profile": profile
+            }),
+        );
+        assert_eq!(result["isError"], false);
+        assert_eq!(
+            result["structuredContent"]["profile"]["id"], "png-1.2",
+            "{profile}"
+        );
+    }
+
+    // A corrupted IHDR CRC is a report finding, not a tool error.
+    let mut corrupt = png.clone();
+    corrupt[29] ^= 0xff;
+    let result = tool_call_result(
+        "claricle_conform",
+        json!({ "bytes_base64": base64::encode(&corrupt), "format": "png" }),
+    );
+    assert_eq!(result["isError"], false);
+    let report = &result["structuredContent"];
+    assert_eq!(report["valid"], false);
+    assert_eq!(report["diagnostics"][0]["requirement_id"], "png.IHDR.crc");
+    assert_eq!(report["diagnostics"][0]["kind"], "integrity");
+
+    // An undefined profile is a tool error.
+    let result = tool_call_result(
+        "claricle_conform",
+        json!({
+            "bytes_base64": base64::encode(&png),
+            "format": "png",
+            "profile": "bogus"
+        }),
+    );
+    let error = tool_error(&result);
+    assert_eq!(error["kind"], "unknown_profile");
+    assert_eq!(error["class"], "UnknownProfile");
+    assert_eq!(error["format"], "png");
+    assert_eq!(error["profile"], "bogus");
 }
