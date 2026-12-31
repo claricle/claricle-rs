@@ -44,14 +44,14 @@ try {
   const loaded = await import(pathToFileURL(entry).href);
   api = loaded && typeof loaded.convert === "function" ? loaded : loaded.default;
   if (!api || typeof api.convert !== "function") {
-    throw new Error(`${entry} does not export convert/supports/formats/conform`);
+    throw new Error(`${entry} does not export convert/supports/formats/conform/repair`);
   }
 } catch (error) {
   console.log(`FAIL load package ${packageArg}: ${error && error.message ? error.message : error}`);
   process.exit(1);
 }
 
-const { convert, supports, formats, conform } = api;
+const { convert, supports, formats, conform, repair } = api;
 
 let passed = 0;
 let failed = 0;
@@ -793,6 +793,79 @@ check("conform on unparseable PDF bytes throws DecodeError", () => {
       format: "pdf",
     },
     "conform(not a pdf)",
+  );
+  return "decode";
+});
+
+check("repair fixes an SVG missing its namespace, viewBox and an illegal character", () => {
+  const input =
+    '<svg width="64" height="64"><text>a\u0001b</text></svg>';
+  const result = repair(utf8(input), "svg");
+  must(result && typeof result === "object", "repair result is not an object");
+  must(result.bytes instanceof Uint8Array, "repair result bytes is not a Uint8Array");
+  must(result.changed === true, "repair result changed is not true");
+  must(Array.isArray(result.fixes), "repair result fixes is not an array");
+  const codes = result.fixes.map((fix) => fix.code);
+  must(
+    codes.join(",") ===
+      "svg.illegal_character_removed,svg.namespace_declaration_added,viewbox_generation",
+    `unexpected repair fix codes: ${codes.join(",")}`,
+  );
+  for (const fix of result.fixes) {
+    must(
+      typeof fix.message === "string" && fix.message.length > 0,
+      "repair fix message is missing",
+    );
+    must(
+      fix.details !== null && typeof fix.details === "object",
+      "repair fix details is not an object",
+    );
+  }
+  const output = new TextDecoder().decode(result.bytes);
+  must(output.includes('xmlns="http://www.w3.org/2000/svg"'), "namespace declaration not added");
+  must(output.includes('viewBox="0 0 64 64"'), "viewBox not generated");
+  must(output.includes("<text>ab</text>"), "illegal character not removed");
+  must(!output.includes("\u0001"), "illegal character still present");
+  return `codes: ${codes.join(",")}`;
+});
+
+check("repair on a conformant SVG is a no-op returning the input bytes", () => {
+  const input = utf8(
+    '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" ' +
+      'viewBox="0 0 16 16"><rect width="16" height="16"/></svg>',
+  );
+  const result = repair(input, "svg");
+  must(result.changed === false, "no-op repair reported changed=true");
+  must(Array.isArray(result.fixes) && result.fixes.length === 0, "no-op repair reported fixes");
+  must(result.bytes instanceof Uint8Array, "no-op repair bytes is not a Uint8Array");
+  must(bytesEqual(result.bytes, input), "no-op repair changed the bytes");
+  return "unchanged";
+});
+
+check("repair on a non-SVG format throws NoRepair", () => {
+  expectError(
+    () => repair(fixture.pdf, "pdf"),
+    {
+      name: "NoRepair",
+      kind: "no_repair",
+      class: "NoRepair",
+      format: "pdf",
+    },
+    "repair(pdf)",
+  );
+  return "pdf has no repair";
+});
+
+check("repair on malformed SVG throws DecodeError", () => {
+  expectError(
+    () => repair(utf8('<svg xmlns="http://www.w3.org/2000/svg"><rect></svg>'), "svg"),
+    {
+      name: "DecodeError",
+      kind: "decode",
+      class: "DecodeError",
+      format: "svg",
+    },
+    "repair(malformed svg)",
   );
   return "decode";
 });

@@ -29,6 +29,12 @@
 //! [`lens_core::Report`]. A format with no Rust lens answers
 //! [`Error::NoConformLens`], never a fake pass.
 //!
+//! [`repair`] takes the bytes and the source [`Format`] and applies the
+//! deterministic SVG repair (the well-formedness pre-pass plus viewBox
+//! generation), returning a [`RepairOutcome`] with the repaired bytes, the
+//! applied fixes, and whether anything changed. Other formats answer
+//! [`Error::NoRepair`].
+//!
 //! ## Format coverage
 //!
 //! The vector lane composes every implemented pair through the Eikogram
@@ -202,6 +208,9 @@ pub use eikogram::{Drawing, FromDrawing, LossEntry, LossReport, ToDrawing};
 pub use eikogram_svg::eikogram::SvgSource;
 pub use eikogram_svg::{Document as SvgDocument, Error as SvgError, Profile as SvgProfile};
 
+mod repair;
+pub use repair::{repair, RepairFix, RepairOutcome, REPAIR_MAX_BYTES, SVG_NAMESPACE};
+
 /// A supported vector/raster/matrix format on the hub's boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Format {
@@ -357,6 +366,8 @@ pub enum Error {
     NoConformLens { format: Format },
     /// The named profile is not defined by the format's conformance lens.
     UnknownProfile { format: Format, profile: String },
+    /// The format has no deterministic repair in the hub (repair is SVG-only).
+    NoRepair { format: Format },
 }
 
 impl fmt::Display for Error {
@@ -394,6 +405,9 @@ impl fmt::Display for Error {
                         known.join(", ")
                     )
                 }
+            }
+            Error::NoRepair { format } => {
+                write!(f, "format {format} is not supported for repair")
             }
         }
     }
@@ -1138,14 +1152,18 @@ fn surface_to_legacy(
 
 /// Keeps the high byte of each big-endian 16-bit channel sample.
 fn high_bytes(data: &[u8]) -> Vec<u8> {
-    data.chunks_exact(2).map(|sample| sample[0]).collect()
+    data.as_chunks::<2>()
+        .0
+        .iter()
+        .map(|sample| sample[0])
+        .collect()
 }
 
 /// Converts tightly packed CMYK-8 pixels to RGB-8 with the same naive
 /// colour conversion the codec crates use.
 fn cmyk_to_rgb(data: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(data.len() / 4 * 3);
-    for pixel in data.chunks_exact(4) {
+    for pixel in data.as_chunks::<4>().0 {
         let key = u16::from(pixel[3]);
         for channel in &pixel[..3] {
             let value = u16::from(255 - channel) * (255 - key) / 255;
@@ -1190,7 +1208,7 @@ fn legacy_rgba8(surface: eikopixel_01::Surface) -> Result<eikopixel_01::Surface,
         match surface.color_type {
             eikopixel_01::ColorType::Rgba8 => unreachable!(),
             eikopixel_01::ColorType::Rgb8 => {
-                for pixel in row.chunks_exact(3) {
+                for pixel in row.as_chunks::<3>().0 {
                     pixels.extend_from_slice(&[pixel[0], pixel[1], pixel[2], 255]);
                 }
             }
@@ -1200,7 +1218,7 @@ fn legacy_rgba8(surface: eikopixel_01::Surface) -> Result<eikopixel_01::Surface,
                 }
             }
             eikopixel_01::ColorType::GrayAlpha8 => {
-                for pixel in row.chunks_exact(2) {
+                for pixel in row.as_chunks::<2>().0 {
                     pixels.extend_from_slice(&[pixel[0], pixel[0], pixel[0], pixel[1]]);
                 }
             }

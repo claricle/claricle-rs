@@ -1,12 +1,13 @@
 //! # claricle-wasm — WebAssembly bindings for the claricle hub
 //!
 //! wasm-bindgen bindings over the [`claricle`] hub: conversion, capability
-//! queries and conformance, callable from JavaScript.
+//! queries, conformance and deterministic SVG repair, callable from
+//! JavaScript.
 //!
 //! ## JavaScript surface
 //!
 //! ```js
-//! import init, { convert, supports, formats, conform } from "./pkg/claricle_wasm.js";
+//! import init, { convert, supports, formats, conform, repair } from "./pkg/claricle_wasm.js";
 //! await init();
 //!
 //! formats();                 // ["svg","emf","cgm","pdf","ps","wmf","png","dib","jpeg","webp","tiff","gif","bmp","avif","jxl","heic","qr"]
@@ -14,6 +15,8 @@
 //! const { bytes, loss } = convert(inputBytes, "svg", "png");
 //! // bytes: Uint8Array; loss: { faithful, entries: [{ code, detail }] }
 //! const report = conform(pdfBytes, "pdf", "pdfa4"); // diagnostics-v1 report
+//! const fixed = repair(svgBytes, "svg");
+//! // fixed: { bytes: Uint8Array, fixes: [{ code, message, details }], changed: boolean }
 //! ```
 //!
 //! `convert` accepts a `Uint8Array` (or any `ArrayBufferView`-like byte
@@ -22,6 +25,9 @@
 //! canonical order. `supports(from, to)` answers whether the hub converts
 //! that pair. `conform(bytes, format, profile?)` returns the diagnostics-v1
 //! report as a plain JS object (the canonical JSON report parsed).
+//! `repair(bytes, format)` deterministically repairs SVG bytes and returns
+//! `{ bytes: Uint8Array, fixes: [{ code, message, details }], changed:
+//! boolean }`; a no-op repair returns the input bytes verbatim.
 //!
 //! ## Error mapping
 //!
@@ -36,6 +42,7 @@
 //! | `serialize` | `SerializeError` | `format`, `detail` |
 //! | `no_conform_lens` | `NoConformLens` | `format` |
 //! | `unknown_profile` | `UnknownProfile` | `format`, `profile` |
+//! | `no_repair` | `NoRepair` | `format` |
 //! | `invalid_format` | `ArgumentError` | `input` |
 //!
 //! ## Crate layout

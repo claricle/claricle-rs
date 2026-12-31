@@ -200,6 +200,35 @@ pub fn definitions() -> Vec<Tool> {
                 "additionalProperties": false
             }),
         },
+        Tool {
+            name: "claricle_repair",
+            description:
+                "Deterministically repair an SVG and return the repaired bytes as standard \
+                          base64, the applied fixes ({ code, message, details }) in application \
+                          order, and whether the bytes changed. Fixes: remove XML 1.0 illegal \
+                          characters (svg.illegal_character_removed), drop leading whitespace \
+                          before an XML declaration (svg.xml_declaration_position), add a missing \
+                          or empty root SVG namespace declaration (svg.namespace_declaration_added), \
+                          and generate a missing viewBox from width/height \
+                          (viewbox_generation). A no-op repair returns the input bytes verbatim. \
+                          Only svg is supported; other formats answer a no_repair error, and \
+                          malformed SVG answers a decode error.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "bytes_base64": {
+                        "type": "string",
+                        "description": "Input file bytes, standard base64 (RFC 4648, with or without padding)."
+                    },
+                    "format": {
+                        "type": "string",
+                        "description": "Format name: svg is supported for repair; any other hub format answers no_repair."
+                    }
+                },
+                "required": ["bytes_base64", "format"],
+                "additionalProperties": false
+            }),
+        },
     ]
 }
 
@@ -229,8 +258,8 @@ pub enum ToolError {
 
 impl ToolError {
     /// Stable machine-readable kind: `unsupported`, `decode`, `projection`,
-    /// `serialize`, `no_conform_lens`, `unknown_profile`, `invalid_format`,
-    /// `invalid_base64` or `internal`.
+    /// `serialize`, `no_conform_lens`, `unknown_profile`, `no_repair`,
+    /// `invalid_format`, `invalid_base64` or `internal`.
     #[must_use]
     pub fn kind(&self) -> &'static str {
         match self {
@@ -240,6 +269,7 @@ impl ToolError {
             ToolError::Hub(claricle::Error::Serialize { .. }) => "serialize",
             ToolError::Hub(claricle::Error::NoConformLens { .. }) => "no_conform_lens",
             ToolError::Hub(claricle::Error::UnknownProfile { .. }) => "unknown_profile",
+            ToolError::Hub(claricle::Error::NoRepair { .. }) => "no_repair",
             ToolError::InvalidFormat { .. } => "invalid_format",
             ToolError::InvalidBase64 { .. } => "invalid_base64",
             ToolError::Internal { .. } => "internal",
@@ -248,8 +278,8 @@ impl ToolError {
 
     /// The JSON error `class`, matching the claricle-ffi/wasm error-body
     /// classes: `UnsupportedConversion`, `DecodeError`, `ProjectionError`,
-    /// `SerializeError`, `NoConformLens`, `UnknownProfile`, `ArgumentError`
-    /// or `InternalError`.
+    /// `SerializeError`, `NoConformLens`, `UnknownProfile`, `NoRepair`,
+    /// `ArgumentError` or `InternalError`.
     #[must_use]
     pub fn class_name(&self) -> &'static str {
         match self {
@@ -259,6 +289,7 @@ impl ToolError {
             ToolError::Hub(claricle::Error::Serialize { .. }) => "SerializeError",
             ToolError::Hub(claricle::Error::NoConformLens { .. }) => "NoConformLens",
             ToolError::Hub(claricle::Error::UnknownProfile { .. }) => "UnknownProfile",
+            ToolError::Hub(claricle::Error::NoRepair { .. }) => "NoRepair",
             ToolError::InvalidFormat { .. } => "ArgumentError",
             ToolError::InvalidBase64 { .. } => "ArgumentError",
             ToolError::Internal { .. } => "InternalError",
@@ -269,8 +300,9 @@ impl ToolError {
     /// variant's own fields — `from`/`to` for unsupported pairs,
     /// `format`/`detail` for decode and serialize failures, `loss` (the
     /// [`LossView`] object) for a projection failure, `format` for a missing
-    /// lens, `format`/`profile` for an unknown profile, `input` for an
-    /// unknown format name, `detail` for invalid base64 or an internal error.
+    /// lens or missing repair, `format`/`profile` for an unknown profile,
+    /// `input` for an unknown format name, `detail` for invalid base64 or an
+    /// internal error.
     #[must_use]
     pub fn to_json(&self) -> Value {
         let mut body = Map::new();
@@ -296,6 +328,9 @@ impl ToolError {
             ToolError::Hub(claricle::Error::UnknownProfile { format, profile }) => {
                 body.insert("format".into(), format.name().into());
                 body.insert("profile".into(), profile.clone().into());
+            }
+            ToolError::Hub(claricle::Error::NoRepair { format }) => {
+                body.insert("format".into(), format.name().into());
             }
             ToolError::InvalidFormat { input } => {
                 body.insert("input".into(), input.clone().into());
@@ -426,6 +461,17 @@ pub fn call_tool(name: &str, arguments: &Value) -> Result<Value, CallError> {
             })?;
             Ok(value)
         }
+        "claricle_repair" => {
+            check_arguments(arguments, &["bytes_base64", "format"])?;
+            let bytes = decode_bytes_argument(arguments)?;
+            let format = parse_format(required_string(arguments, "format")?)?;
+            let outcome = claricle::repair(&bytes, format)?;
+            Ok(json!({
+                "bytes_base64": crate::base64::encode(&outcome.bytes),
+                "fixes": outcome.fixes,
+                "changed": outcome.changed,
+            }))
+        }
         _ => Err(CallError::UnknownTool(name.to_string())),
     }
 }
@@ -530,7 +576,8 @@ mod tests {
                 "claricle_formats",
                 "claricle_supports",
                 "claricle_convert",
-                "claricle_conform"
+                "claricle_conform",
+                "claricle_repair"
             ]
         );
         for tool in definitions() {

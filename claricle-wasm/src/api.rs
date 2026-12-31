@@ -153,6 +153,24 @@ pub fn conform(
     claricle::conform(bytes, format, profile).map_err(WasmError::from)
 }
 
+/// The result of a deterministic repair: the repaired bytes, the applied
+/// fix records, and whether the input changed.
+pub type RepairOutput = claricle::RepairOutcome;
+
+/// Deterministically repairs `bytes` as `format` through the hub
+/// ([`claricle::repair`]).
+///
+/// # Errors
+///
+/// Returns [`WasmError::InvalidFormat`] for an unknown format name, and the
+/// hub's [`claricle::Error`] variants mapped onto [`WasmError`] otherwise:
+/// `NoRepair` for a non-SVG format and `Decode` for unparseable or malformed
+/// SVG.
+pub fn repair(bytes: &[u8], format: &str) -> Result<RepairOutput, WasmError> {
+    let format = parse_format(format)?;
+    claricle::repair(bytes, format).map_err(WasmError::from)
+}
+
 /// A failure mapped across the wasm boundary: a hub error or an unknown
 /// format name.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -169,7 +187,7 @@ pub enum WasmError {
 impl WasmError {
     /// Stable machine-readable kind, exposed as the JS `err.kind` property:
     /// `unsupported`, `decode`, `projection`, `serialize`,
-    /// `no_conform_lens`, `unknown_profile` or `invalid_format`.
+    /// `no_conform_lens`, `unknown_profile`, `no_repair` or `invalid_format`.
     #[must_use]
     pub fn kind(&self) -> &'static str {
         match self {
@@ -179,14 +197,15 @@ impl WasmError {
             WasmError::Hub(claricle::Error::Serialize { .. }) => "serialize",
             WasmError::Hub(claricle::Error::NoConformLens { .. }) => "no_conform_lens",
             WasmError::Hub(claricle::Error::UnknownProfile { .. }) => "unknown_profile",
+            WasmError::Hub(claricle::Error::NoRepair { .. }) => "no_repair",
             WasmError::InvalidFormat { .. } => "invalid_format",
         }
     }
 
     /// The JS error `name` and JSON `class`, matching the claricle-ffi
     /// error-body classes: `UnsupportedConversion`, `DecodeError`,
-    /// `ProjectionError`, `SerializeError`, `NoConformLens`, `UnknownProfile`
-    /// or `ArgumentError`.
+    /// `ProjectionError`, `SerializeError`, `NoConformLens`, `UnknownProfile`,
+    /// `NoRepair` or `ArgumentError`.
     #[must_use]
     pub fn class_name(&self) -> &'static str {
         match self {
@@ -196,6 +215,7 @@ impl WasmError {
             WasmError::Hub(claricle::Error::Serialize { .. }) => "SerializeError",
             WasmError::Hub(claricle::Error::NoConformLens { .. }) => "NoConformLens",
             WasmError::Hub(claricle::Error::UnknownProfile { .. }) => "UnknownProfile",
+            WasmError::Hub(claricle::Error::NoRepair { .. }) => "NoRepair",
             WasmError::InvalidFormat { .. } => "ArgumentError",
         }
     }
@@ -204,8 +224,8 @@ impl WasmError {
     /// `class`, `kind`, `message`, and the variant's own fields — `from`/`to`
     /// for unsupported pairs, `format`/`detail` for decode and serialize
     /// failures, `loss` (the [`LossView`] object) for a projection failure,
-    /// `format` for a missing lens, `format`/`profile` for an unknown
-    /// profile, and `input` for an unknown format name.
+    /// `format` for a missing lens or missing repair, `format`/`profile` for
+    /// an unknown profile, and `input` for an unknown format name.
     #[must_use]
     pub fn to_json(&self) -> serde_json::Value {
         let mut body = serde_json::Map::new();
@@ -235,6 +255,9 @@ impl WasmError {
             WasmError::Hub(claricle::Error::UnknownProfile { format, profile }) => {
                 body.insert("format".into(), format.name().into());
                 body.insert("profile".into(), profile.clone().into());
+            }
+            WasmError::Hub(claricle::Error::NoRepair { format }) => {
+                body.insert("format".into(), format.name().into());
             }
             WasmError::InvalidFormat { input } => {
                 body.insert("input".into(), input.clone().into());
@@ -697,5 +720,93 @@ mod tests {
         assert_eq!(decode.kind(), "decode");
         assert_eq!(decode.class_name(), "DecodeError");
         assert_eq!(decode.to_json()["format"], "pdf");
+    }
+
+    #[test]
+    fn repair_svg_generates_a_viewbox_and_reports_the_fix() {
+        let output = repair(SIMPLE_SVG.as_bytes(), "svg").expect("svg repairs");
+        assert!(output.changed);
+        assert_eq!(
+            output
+                .fixes
+                .iter()
+                .map(|fix| fix.code.as_str())
+                .collect::<Vec<_>>(),
+            ["viewbox_generation"]
+        );
+        let text = std::str::from_utf8(&output.bytes).expect("repaired SVG is UTF-8");
+        assert!(text.contains("viewBox=\"0 0 16 16\""), "{text}");
+        let wire = serde_json::to_value(&output.fixes).expect("fixes serialize");
+        assert_eq!(wire[0]["code"], "viewbox_generation");
+        assert_eq!(wire[0]["details"]["remediation"], "ViewboxRemediation");
+        assert_eq!(
+            wire[0]["details"]["targets"],
+            serde_json::json!(["viewbox_required"])
+        );
+        assert!(wire[0]["message"].is_string());
+    }
+
+    #[test]
+    fn repair_svg_noop_returns_the_input_bytes() {
+        let input = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" \
+viewBox=\"0 0 16 16\"><rect width=\"16\" height=\"16\"/></svg>";
+        let output = repair(input.as_bytes(), "svg").expect("no-op repairs");
+        assert!(!output.changed);
+        assert!(output.fixes.is_empty());
+        assert_eq!(output.bytes, input.as_bytes());
+    }
+
+    #[test]
+    fn repair_svg_applies_the_prepass_fixes() {
+        let input = "<svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\">\
+<text>a\u{0001}b</text></svg>";
+        let output = repair(input.as_bytes(), "svg").expect("pre-pass repairs");
+        assert!(output.changed);
+        assert_eq!(
+            output
+                .fixes
+                .iter()
+                .map(|fix| fix.code.as_str())
+                .collect::<Vec<_>>(),
+            [
+                "svg.illegal_character_removed",
+                "svg.namespace_declaration_added"
+            ]
+        );
+        let text = std::str::from_utf8(&output.bytes).expect("repaired SVG is UTF-8");
+        assert!(
+            text.contains("xmlns=\"http://www.w3.org/2000/svg\""),
+            "{text}"
+        );
+        assert!(text.contains("<text>ab</text>"), "{text}");
+        assert!(!text.contains('\u{0001}'));
+    }
+
+    #[test]
+    fn repair_errors_map_to_no_repair_decode_and_invalid_format() {
+        let no_repair = repair(&plain_pdf(), "pdf").expect_err("pdf has no repair");
+        assert_eq!(no_repair.kind(), "no_repair");
+        assert_eq!(no_repair.class_name(), "NoRepair");
+        let body = no_repair.to_json();
+        assert_eq!(body["class"], "NoRepair");
+        assert_eq!(body["kind"], "no_repair");
+        assert_eq!(body["format"], "pdf");
+
+        let decode = repair(
+            b"<svg xmlns=\"http://www.w3.org/2000/svg\"><rect></svg>",
+            "svg",
+        )
+        .expect_err("malformed SVG fails to decode");
+        assert_eq!(decode.kind(), "decode");
+        assert_eq!(decode.class_name(), "DecodeError");
+        let body = decode.to_json();
+        assert_eq!(body["class"], "DecodeError");
+        assert_eq!(body["format"], "svg");
+        assert!(body["detail"].is_string());
+
+        let invalid = repair(b"<svg/>", "webpx").expect_err("webpx is not a hub format");
+        assert_eq!(invalid.kind(), "invalid_format");
+        assert_eq!(invalid.class_name(), "ArgumentError");
+        assert_eq!(invalid.to_json()["input"], "webpx");
     }
 }

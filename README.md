@@ -349,9 +349,10 @@ Some common sources of projection loss are:
 ## WebAssembly bindings
 
 `claricle-wasm/` is the wasm-bindgen binding crate over the hub: `convert`
-(converted bytes + loss report), `supports`, `formats` and `conform`
-(diagnostics-v1 report), with structured JS error mapping. Its pure-Rust
-surface (`claricle-wasm/src/api.rs`) is unit-tested natively; see
+(converted bytes + loss report), `supports`, `formats`, `conform`
+(diagnostics-v1 report) and `repair` (deterministic SVG repair: repaired
+bytes, fixes and changed flag), with structured JS error mapping. Its
+pure-Rust surface (`claricle-wasm/src/api.rs`) is unit-tested natively; see
 `claricle-wasm/README.md` for the full JavaScript surface and build notes.
 
 ### npm (Node.js)
@@ -361,7 +362,7 @@ npm install claricle-wasm
 ```
 
 ```js
-const { convert, supports, formats, conform } = require("claricle-wasm");
+const { convert, supports, formats, conform, repair } = require("claricle-wasm");
 
 formats();                  // ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "avif", "jxl", "heic", "qr"]
 supports("svg", "png");    // true
@@ -369,6 +370,8 @@ supports("png", "svg");    // true (raster -> vector tracing)
 const { bytes, loss } = convert(inputBytes, "svg", "png");
 // bytes: Uint8Array; loss: { faithful, entries: [{ code, detail }] }
 const report = conform(pdfBytes, "pdf", "pdfa4"); // diagnostics-v1 report
+const fixed = repair(svgBytes, "svg");
+// fixed: { bytes: Uint8Array, fixes: [{ code, message, details }], changed: boolean }
 ```
 
 The npm package (`claricle-wasm` 0.1.0) ships the wasm-bindgen `nodejs`
@@ -387,7 +390,7 @@ claricle-wasm/scripts/build-npm.sh --target bundler  # -> claricle-wasm/pkg-bund
 ```
 
 ```js
-import init, { convert, supports, formats, conform } from "./pkg-web/claricle_wasm.js";
+import init, { convert, supports, formats, conform, repair } from "./pkg-web/claricle_wasm.js";
 await init();
 const { bytes, loss } = convert(inputBytes, "svg", "png");
 ```
@@ -410,8 +413,13 @@ throw `ArgumentError`, same-format pairs `UnsupportedConversion`, bad input
 `postscript-level-1`, `postscript-level-2`, `postscript-level-3`, default
 from the source's `%%LanguageLevel`) and
 returns the diagnostics-v1 report object; formats without a lens throw
-`NoConformLens`, an unknown profile `UnknownProfile`. See
-`claricle-wasm/README.md` for the complete error table and loss codes.
+`NoConformLens`, an unknown profile `UnknownProfile`. `repair(bytes, format)`
+returns `{ bytes: Uint8Array, fixes: [{ code, message, details }], changed }`
+for SVG (`svg.illegal_character_removed`, `svg.xml_declaration_position`,
+`svg.namespace_declaration_added`, `viewbox_generation`); a no-op returns the
+input bytes verbatim, a non-SVG format throws `NoRepair` (`kind: "no_repair"`)
+and malformed SVG throws `DecodeError`. See `claricle-wasm/README.md` for the
+complete error table and loss codes.
 
 ### Size and build
 
@@ -439,13 +447,16 @@ script auto-detects the macOS toolchain and CI installs the Ubuntu packages).
 
 `claricle-mcp/` is the Model Context Protocol server over the hub: a
 library plus the `claricle-mcp` binary serving newline-delimited JSON-RPC
-2.0 over MCP's stdio transport. It exposes four tools — `claricle_formats`
+2.0 over MCP's stdio transport. It exposes five tools — `claricle_formats`
 (the format catalog and the `supports` matrix), `claricle_supports`
 (`{from, to} -> {supported}`), `claricle_convert` (`{bytes_base64, from, to}`
--> converted `bytes_base64` plus the loss report) and `claricle_conform`
-(`{bytes_base64, format, profile?}` -> diagnostics-v1 report) — with
+-> converted `bytes_base64` plus the loss report), `claricle_conform`
+(`{bytes_base64, format, profile?}` -> diagnostics-v1 report) and
+`claricle_repair` (`{bytes_base64, format}` -> repaired `bytes_base64`,
+`fixes` and `changed`) — with
 structured `isError` tool results mapping the hub's `Unsupported` /
-`Decode` / `Projection` / `Serialize` / `NoConformLens` / `UnknownProfile`
+`Decode` / `Projection` / `Serialize` / `NoConformLens` / `UnknownProfile` /
+`NoRepair`
 errors to stable `kind`/`class`/`message` bodies. See
 `claricle-mcp/README.md` for the tool schemas, client configuration and
 examples.

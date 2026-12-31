@@ -371,12 +371,17 @@ mod tests {
         let tools = response["result"]["tools"]
             .as_array()
             .expect("tools is an array");
-        assert_eq!(tools.len(), 4);
+        assert_eq!(tools.len(), 5);
         assert_eq!(tools[0]["name"], "claricle_formats");
         assert_eq!(tools[2]["name"], "claricle_convert");
         assert_eq!(
             tools[2]["inputSchema"]["required"],
             json!(["bytes_base64", "from", "to"])
+        );
+        assert_eq!(tools[4]["name"], "claricle_repair");
+        assert_eq!(
+            tools[4]["inputSchema"]["required"],
+            json!(["bytes_base64", "format"])
         );
     }
 
