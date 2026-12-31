@@ -48,7 +48,7 @@ jobs:
         run: |
           set -euo pipefail
           version=$(cargo metadata --no-deps --format-version 1 \
-            | python3 -c 'import json, sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+            | python3 -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "claricle"))')
           if [ "v${version}" != "${TAG}" ]; then
             echo "::error::tag ${TAG} does not match Cargo.toml version ${version}"
             exit 1
@@ -67,10 +67,10 @@ jobs:
         run: |
           set -euo pipefail
           version=$(cargo metadata --no-deps --format-version 1 \
-            | python3 -c 'import json, sys; print(json.load(sys.stdin)["packages"][0]["version"])')
+            | python3 -c 'import json, sys; print(next(p["version"] for p in json.load(sys.stdin)["packages"] if p["name"] == "claricle"))')
           if curl -fsS -A "claricle/claricle-rs publish workflow" \
             "https://crates.io/api/v1/crates/claricle/${version}" >/dev/null 2>&1; then
             echo "claricle ${version} is already on crates.io — nothing to publish"
           else
-            cargo publish --locked
+            cargo publish --locked -p claricle
           fi
