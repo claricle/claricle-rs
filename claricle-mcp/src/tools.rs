@@ -209,10 +209,14 @@ pub fn definitions() -> Vec<Tool> {
                           characters (svg.illegal_character_removed), drop leading whitespace \
                           before an XML declaration (svg.xml_declaration_position), add a missing \
                           or empty root SVG namespace declaration (svg.namespace_declaration_added), \
-                          and generate a missing viewBox from width/height \
-                          (viewbox_generation). A no-op repair returns the input bytes verbatim. \
-                          Only svg is supported; other formats answer a no_repair error, and \
-                          malformed SVG answers a decode error.",
+                          remove lucid namespace attributes and declarations (lucid_namespace_fix), \
+                          remove external CSS references (remove_external_css), promote style \
+                          properties to attributes (style_promotion), remove enable-background \
+                          (enable_background_removal), strip Inkscape namespace attributes and \
+                          declarations (inkscape_namespace_removal), and generate or repair the \
+                          root viewBox (viewbox_generation). A no-op repair returns the input \
+                          bytes verbatim. Only svg is supported; other formats answer a no_repair \
+                          error, and malformed SVG answers a decode error.",
             input_schema: json!({
                 "type": "object",
                 "properties": {

@@ -30,9 +30,11 @@
 //! [`Error::NoConformLens`], never a fake pass.
 //!
 //! [`repair`] takes the bytes and the source [`Format`] and applies the
-//! deterministic SVG repair (the well-formedness pre-pass plus viewBox
-//! generation), returning a [`RepairOutcome`] with the repaired bytes, the
-//! applied fixes, and whether anything changed. Other formats answer
+//! deterministic SVG repair (the well-formedness pre-pass plus the safe
+//! Ruby remediation allowlist: namespace cleanup, external CSS removal,
+//! style promotion, disallowed attribute removal and viewBox generation),
+//! returning a [`RepairOutcome`] with the repaired bytes, the applied
+//! fixes, and whether anything changed. Other formats answer
 //! [`Error::NoRepair`].
 //!
 //! ## Format coverage
