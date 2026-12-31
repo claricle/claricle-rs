@@ -33,7 +33,8 @@ eikomatrix = "0.1.0"
 eikomatrix-qr = "0.1.1"
 
 [workspace]
-# The root crate is the hub; claricle-wasm is the wasm-bindgen binding.
-members = ["claricle-wasm"]
-default-members = [".", "claricle-wasm"]
+# The root crate is the hub; claricle-wasm is the wasm-bindgen binding and
+# claricle-mcp the Model Context Protocol server over the hub.
+members = ["claricle-wasm", "claricle-mcp"]
+default-members = [".", "claricle-wasm", "claricle-mcp"]
 resolver = "2"

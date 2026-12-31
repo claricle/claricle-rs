@@ -1,0 +1,189 @@
+# claricle-mcp — Model Context Protocol server for the claricle hub
+
+An MCP server over the `claricle` hub crate in this workspace
+(`claricle` 0.4.3, `../`): format listing, capability queries, conversion
+and conformance, spoken over MCP's stdio transport (newline-delimited
+JSON-RPC 2.0 on stdin/stdout).
+
+The crate is both a library (`claricle_mcp`, with the dispatch functions and
+the tool surface) and a binary (`claricle-mcp`, the stdio server).
+
+## Tools
+
+| tool | arguments | result |
+|------|-----------|--------|
+| `claricle_formats` | none | `{ formats: [{ name, kind, conform_lens }], conversion_matrix: { <from>: { <to>: bool } } }` |
+| `claricle_supports` | `{ from, to }` | `{ supported: bool }` |
+| `claricle_convert` | `{ bytes_base64, from, to }` | `{ bytes_base64, loss: { faithful, entries: [{ code, detail }] } }` |
+| `claricle_conform` | `{ bytes_base64, format, profile? }` | diagnostics-v1 report JSON |
+
+* Format names are `svg`, `emf`, `cgm`, `pdf`, `ps`, `png`, `dib`, `qr`,
+  matched case-insensitively.
+* `bytes_base64` is standard base64 (RFC 4648, with or without padding).
+  Converted bytes and loss entries have the same shape as `claricle-wasm`'s
+  `convert` result.
+* `claricle_conform` runs the format's Rust conformance lens (`pdf`:
+  profiles `pdfa4`, `pdfua2`, `wtpdf`, default `structural`; `cgm`:
+  `webcgm21`, default). A format without a lens answers a `no_conform_lens`
+  error — never a fake pass.
+
+### Error mapping
+
+Protocol errors are JSON-RPC error objects: unknown methods answer `-32601`,
+unknown tools and invalid arguments (missing/unknown/mistyped `arguments`
+keys) answer `-32602`, and unparseable lines answer `-32700`. The server
+loop never stops on bad input.
+
+Tool failures (malformed base64, unknown format names, and the hub's
+`Unsupported` / `Decode` / `Projection` / `Serialize` /
+`NoConformLens` / `UnknownProfile` errors) are `isError: true` tool results:
+the error body is in `structuredContent` (and as JSON in the text content),
+with the same stable `kind` / `class` names as `claricle-wasm`:
+
+| `kind` | `class` | extra fields |
+| ------ | ------- | ------------ |
+| `unsupported` | `UnsupportedConversion` | `from`, `to` |
+| `decode` | `DecodeError` | `format`, `detail` |
+| `projection` | `ProjectionError` | `loss` (`{ faithful, entries }`) |
+| `serialize` | `SerializeError` | `format`, `detail` |
+| `no_conform_lens` | `NoConformLens` | `format` |
+| `unknown_profile` | `UnknownProfile` | `format`, `profile` |
+| `invalid_format` | `ArgumentError` | `input` |
+| `invalid_base64` | `ArgumentError` | `detail` |
+
+Every error body also carries `message`.
+
+## Build and test
+
+```sh
+cargo build -p claricle-mcp --release
+
+# Unit tests (base64, tool surface, protocol dispatch) plus the integration
+# suite (real SVG -> EMF, PDF conform, and a spawned-binary stdio session).
+cargo test -p claricle-mcp
+```
+
+The binary is `target/release/claricle-mcp` (or `target/debug/claricle-mcp`);
+`claricle-mcp --version` prints the server name and version,
+`claricle-mcp --help` prints usage. With no arguments it serves MCP over
+stdio.
+
+## Configure an MCP client
+
+The server speaks MCP's stdio transport and needs no arguments or
+environment variables. Point the client's MCP configuration at the absolute
+path of the built binary.
+
+### Claude Code
+
+```sh
+claude mcp add claricle -- /absolute/path/to/claricle-mcp
+```
+
+Or in `.mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "claricle": {
+      "command": "/absolute/path/to/claricle-mcp",
+      "args": []
+    }
+  }
+}
+```
+
+### Claude Desktop
+
+In `claude_desktop_config.json`:
+
+```json
+{
+  "mcpServers": {
+    "claricle": {
+      "command": "/absolute/path/to/claricle-mcp",
+      "args": []
+    }
+  }
+}
+```
+
+### Cursor
+
+In `.cursor/mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "claricle": {
+      "command": "/absolute/path/to/claricle-mcp",
+      "args": []
+    }
+  }
+}
+```
+
+### Codex
+
+In `~/.codex/config.toml`:
+
+```toml
+[mcp_servers.claricle]
+command = "/absolute/path/to/claricle-mcp"
+args = []
+```
+
+## Protocol
+
+* Methods: `initialize`, `notifications/initialized` (notification, no
+  response), `ping`, `tools/list`, `tools/call`.
+* Protocol versions: the client's `2024-11-05`, `2025-03-26` or
+  `2025-06-18` is echoed back; any other requested version answers the
+  server default `2025-03-26`.
+* Capabilities: `tools` only (`listChanged: false`); no resources, prompts,
+  logging or sampling.
+* Framing: one JSON-RPC object per line, no embedded newlines; blank lines
+  and notifications produce no output; responses are flushed per line.
+
+## Example request / response
+
+`claricle_convert` of a 16x16 SVG rectangle to EMF:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"claricle_convert","arguments":{"bytes_base64":"PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxNiIgaGVpZ2h0PSIxNiI+PHJlY3Qgd2lkdGg9IjE2IiBoZWlnaHQ9IjE2IiBmaWxsPSIjMDAwMDAwIi8+PC9zdmc+","from":"svg","to":"emf"}}}
+```
+
+```json
+{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{\"bytes_base64\":\"AQAAAAAAA...\",\"loss\":{\"faithful\":true,\"entries\":[]}}"}],"structuredContent":{"bytes_base64":"AQAAAAAAA...","loss":{"faithful":true,"entries":[]}},"isError":false}}
+```
+
+`claricle_conform` on a PDF with the `pdfa4` profile returns the
+diagnostics-v1 report directly as `structuredContent`:
+
+```json
+{"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{\"schema_version\":1,...}"}],"structuredContent":{"schema_version":1,"producer":{...},"profile":{"id":"pdf-a-4",...},"valid":false,"summary":{...},"diagnostics":[{"kind":"PDFA4-001",...}]},"isError":false}}
+```
+
+A tool failure is `"isError": true` with the structured error body as
+`structuredContent` (and JSON in the text content), for example an
+unsupported same-format pair:
+
+```json
+{"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"{\"class\":\"UnsupportedConversion\",\"kind\":\"unsupported\",\"message\":\"conversion svg -> svg is not implemented in the claricle hub (source and target are the same format)\",\"from\":\"svg\",\"to\":\"svg\"}"}],"structuredContent":{"class":"UnsupportedConversion","kind":"unsupported","message":"conversion svg -> svg is not implemented in the claricle hub (source and target are the same format)","from":"svg","to":"svg"},"isError":true}}
+```
+
+`tools/list` advertises the four tools with their JSON input schemas; an
+MCP client discovers them after `initialize`.
+
+## Crate layout
+
+* `src/tools.rs` — tool definitions, argument validation, hub calls
+  (`claricle::supports`, `claricle::convert`, `claricle::conform`) and the
+  `ToolError` / `CallError` model.
+* `src/server.rs` — JSON-RPC 2.0 / MCP message dispatch (`handle_message`,
+  `handle_line`) and the stdio loop (`serve`).
+* `src/base64.rs` — RFC 4648 standard base64 for `bytes_base64`.
+* `src/main.rs` — the `claricle-mcp` binary.
+
+`publish = false`: the crate ships as a local MCP server binary, not a
+crates.io release.
