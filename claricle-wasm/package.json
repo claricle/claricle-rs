@@ -1,0 +1,45 @@
+{
+  "name": "claricle-wasm",
+  "version": "0.1.0",
+  "description": "WebAssembly bindings for the claricle hub: convert, supports, formats and conform",
+  "license": "BSD-2-Clause",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/claricle/claricle-rs.git",
+    "directory": "claricle-wasm"
+  },
+  "homepage": "https://github.com/claricle/claricle-rs/tree/main/claricle-wasm#readme",
+  "bugs": {
+    "url": "https://github.com/claricle/claricle-rs/issues"
+  },
+  "keywords": [
+    "wasm",
+    "webassembly",
+    "wasm-bindgen",
+    "conversion",
+    "svg",
+    "emf",
+    "cgm",
+    "pdf",
+    "ps",
+    "png",
+    "dib",
+    "qr",
+    "graphics"
+  ],
+  "main": "claricle_wasm.js",
+  "module": "claricle_wasm.js",
+  "types": "claricle_wasm.d.ts",
+  "files": [
+    "claricle_wasm.js",
+    "claricle_wasm_bg.wasm",
+    "claricle_wasm.d.ts",
+    "claricle_wasm_bg.wasm.d.ts",
+    "README.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=18"
+  }
+}

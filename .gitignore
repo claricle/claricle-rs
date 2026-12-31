@@ -1,1 +1,4 @@
 /target
+/claricle-wasm/pkg/
+/claricle-wasm/pkg-web/
+/claricle-wasm/pkg-bundler/
