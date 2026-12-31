@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- AVIF, JPEG XL and HEIC raster formats in the hub via eikopixel-avif,
+  eikopixel-jxl and eikopixel-heic 0.1.0. Hub matrix is now 17 formats /
+  289 ordered pairs (256 supported, 33 unsupported): vector -> raster,
+  raster -> vector tracing, raster <-> raster and QR <-> raster across all
+  raster codecs. Coverage ledger regenerated (148 faithful, 86 lossy,
+  22 refused) with MCP and wasm surfaces updated.
+
+### Added
+
 - Raster codec formats in the hub: Format::Jpeg, Format::Webp, Format::Tiff,
   Format::Gif and Format::Bmp (eikopixel 0.2 Surface lane over the
   eikopixel-jpeg/webp/tiff/gif/bmp 0.1.0 codecs). Hub matrix is now 14
