@@ -334,9 +334,9 @@ dependencies = [
 
 [[package]]
 name = "eikopixel-png"
-version = "0.2.1"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3dfcf1f67da70f3851d729f5ca2708fb21fcb39a798d391e5633aec5cd2eb293"
+checksum = "03461a6c69040f599ee5bc414f6f4fbd4a941813f34d5e9a7e40732c51a300bb"
 dependencies = [
  "eikopixel",
  "libz-sys",
