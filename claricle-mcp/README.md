@@ -1,9 +1,9 @@
 # claricle-mcp — Model Context Protocol server for the claricle hub
 
 An MCP server over the `claricle` hub crate in this workspace
-(`claricle` 0.4.3, `../`): format listing, capability queries, conversion
-and conformance, spoken over MCP's stdio transport (newline-delimited
-JSON-RPC 2.0 on stdin/stdout).
+(`claricle` 0.4.3, `../`): format listing, capability queries, conversion,
+conformance and deterministic SVG repair, spoken over MCP's stdio transport
+(newline-delimited JSON-RPC 2.0 on stdin/stdout).
 
 The crate is both a library (`claricle_mcp`, with the dispatch functions and
 the tool surface) and a binary (`claricle-mcp`, the stdio server).
@@ -16,6 +16,7 @@ the tool surface) and a binary (`claricle-mcp`, the stdio server).
 | `claricle_supports` | `{ from, to }` | `{ supported: bool }` |
 | `claricle_convert` | `{ bytes_base64, from, to }` | `{ bytes_base64, loss: { faithful, entries: [{ code, detail }] } }` |
 | `claricle_conform` | `{ bytes_base64, format, profile? }` | diagnostics-v1 report JSON |
+| `claricle_repair` | `{ bytes_base64, format }` | `{ bytes_base64, fixes: [{ code, message, details }], changed: bool }` |
 
 * Format names are `svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`, `dib`,
   `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`, `heic`, `qr`, matched
@@ -31,6 +32,18 @@ the tool surface) and a binary (`claricle-mcp`, the stdio server).
   `postscript-level-2`, `postscript-level-3`, default from the source's
   `%%LanguageLevel`). A format without a lens answers a `no_conform_lens`
   error — never a fake pass.
+* `claricle_repair` deterministically repairs SVG bytes (the only format
+  with a repair) and returns the repaired bytes, the fixes applied in
+  application order, and whether the bytes changed. Fix codes match the
+  Ruby implementation: `svg.illegal_character_removed` (XML 1.0 illegal
+  characters removed), `svg.xml_declaration_position` (leading whitespace
+  before an XML declaration removed), `svg.namespace_declaration_added`
+  (missing or empty root SVG namespace declaration added for a default or
+  prefixed `svg` root), and `viewbox_generation` (a root `svg` with `width`
+  and `height` and a missing/empty `viewBox` gets `viewBox="0 0 W H"`). A
+  no-op repair returns the input bytes verbatim (`changed: false`,
+  `fixes: []`). A non-SVG format answers a `no_repair` error and malformed
+  SVG answers a `decode` error.
 
 ### Error mapping
 
@@ -41,9 +54,10 @@ loop never stops on bad input.
 
 Tool failures (malformed base64, unknown format names, and the hub's
 `Unsupported` / `Decode` / `Projection` / `Serialize` /
-`NoConformLens` / `UnknownProfile` errors) are `isError: true` tool results:
-the error body is in `structuredContent` (and as JSON in the text content),
-with the same stable `kind` / `class` names as `claricle-wasm`:
+`NoConformLens` / `UnknownProfile` / `NoRepair` errors) are `isError: true`
+tool results: the error body is in `structuredContent` (and as JSON in the
+text content), with the same stable `kind` / `class` names as
+`claricle-wasm`:
 
 | `kind` | `class` | extra fields |
 | ------ | ------- | ------------ |
@@ -53,6 +67,7 @@ with the same stable `kind` / `class` names as `claricle-wasm`:
 | `serialize` | `SerializeError` | `format`, `detail` |
 | `no_conform_lens` | `NoConformLens` | `format` |
 | `unknown_profile` | `UnknownProfile` | `format`, `profile` |
+| `no_repair` | `NoRepair` | `format` |
 | `invalid_format` | `ArgumentError` | `input` |
 | `invalid_base64` | `ArgumentError` | `detail` |
 

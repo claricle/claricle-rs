@@ -114,3 +114,36 @@ pub fn conform(bytes: &[u8], format: &str, profile: Option<String>) -> Result<Js
     let report = api::conform(bytes, format, profile.as_deref()).map_err(error_to_js)?;
     js_sys::JSON::parse(&report.to_json())
 }
+
+/// The JS object for a deterministic repair: `{ bytes: Uint8Array, fixes:
+/// [{ code, message, details }], changed: boolean }`.
+fn repair_output_to_js(output: api::RepairOutput) -> Result<JsValue, JsValue> {
+    let object = js_sys::Object::new();
+    let bytes = js_sys::Uint8Array::from(output.bytes.as_slice());
+    set(&object, "bytes", &bytes.into())?;
+    let fixes_json = serde_json::to_string(&output.fixes)
+        .map_err(|error| JsValue::from(js_sys::Error::new(&error.to_string())))?;
+    let fixes = js_sys::JSON::parse(&fixes_json)?;
+    set(&object, "fixes", &fixes)?;
+    set(&object, "changed", &JsValue::from_bool(output.changed))?;
+    Ok(object.into())
+}
+
+/// Deterministically repairs `bytes` as `format` (`svg` only).
+///
+/// Returns `{ bytes: Uint8Array, fixes: [{ code, message, details }],
+/// changed: boolean }`. A no-op repair returns the input bytes verbatim
+/// (`changed: false`, `fixes: []`). Throws a JS `Error` on failure
+/// (`err.kind`: `no_repair`, `decode`, `invalid_format`; `err.name` is the
+/// matching class, e.g. `NoRepair`, `DecodeError`, `ArgumentError`).
+///
+/// # Errors
+///
+/// Throws a JS `Error` for an unknown format name, a non-SVG format, or
+/// malformed SVG input.
+#[wasm_bindgen]
+pub fn repair(bytes: &[u8], format: &str) -> Result<JsValue, JsValue> {
+    api::repair(bytes, format)
+        .map_err(error_to_js)
+        .and_then(repair_output_to_js)
+}

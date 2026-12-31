@@ -295,6 +295,8 @@ dependencies = [
  "eikopixel-png",
  "eikopixel-tiff",
  "eikopixel-webp",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

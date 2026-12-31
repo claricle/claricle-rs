@@ -1,8 +1,9 @@
 # claricle-wasm — WebAssembly bindings for the claricle hub
 
 wasm-bindgen bindings over the `claricle` hub crate in this workspace
-(`claricle` 0.4.4, `../`): conversion, capability queries and conformance,
-callable from JavaScript in Node.js and in the browser.
+(`claricle` 0.4.4, `../`): conversion, capability queries, conformance and
+deterministic SVG repair, callable from JavaScript in Node.js and in the
+browser.
 
 ## Install
 
@@ -26,10 +27,10 @@ works with `require` and with ES module `import` (no `init()` step):
 
 ```js
 // CommonJS
-const { convert, supports, formats, conform } = require("claricle-wasm");
+const { convert, supports, formats, conform, repair } = require("claricle-wasm");
 
 // ES modules (Node resolves the CommonJS entry and exposes its named exports)
-import { convert, supports, formats, conform } from "claricle-wasm";
+import { convert, supports, formats, conform, repair } from "claricle-wasm";
 ```
 
 ```js
@@ -44,13 +45,19 @@ const { bytes, loss } = convert(inputBytes, "svg", "png");
 
 const report = conform(pdfBytes, "pdf", "pdfa4"); // diagnostics-v1 report object
 const structural = conform(pdfBytes, "pdf");      // lens's default profile
+
+const fixed = repair(svgBytes, "svg");
+// fixed.bytes:   Uint8Array (repaired bytes; the input bytes verbatim on a no-op)
+// fixed.fixes:   [{ code, message, details }] (in application order)
+// fixed.changed: boolean
 ```
 
-`convert`, `supports`, `conform` and `formats` take and return JavaScript
-values directly: byte inputs are `Uint8Array`s (a Node `Buffer` works too) and
-converted bytes are returned as a `Uint8Array` — the wasm API does **not** use
-base64 (base64 is the `claricle-mcp` server's JSON transport convention; the
-wasm bindings pass bytes through `&[u8]` / `Uint8Array`).
+`convert`, `supports`, `conform`, `repair` and `formats` take and return
+JavaScript values directly: byte inputs are `Uint8Array`s (a Node `Buffer`
+works too) and converted/repaired bytes are returned as a `Uint8Array` — the
+wasm API does **not** use base64 (base64 is the `claricle-mcp` server's JSON
+transport convention; the wasm bindings pass bytes through `&[u8]` /
+`Uint8Array`).
 
 ### Browser and bundlers
 
@@ -70,7 +77,7 @@ claricle-wasm/scripts/build-npm.sh --target bundler
 JS module — serve it with `application/wasm`):
 
 ```js
-import init, { convert, supports, formats, conform } from "./pkg-web/claricle_wasm.js";
+import init, { convert, supports, formats, conform, repair } from "./pkg-web/claricle_wasm.js";
 
 await init();
 
@@ -83,7 +90,7 @@ const { bytes, loss } = convert(inputBytes, "svg", "png");
 imports, e.g. webpack 5; no explicit `init()` call):
 
 ```js
-import { convert, supports, formats, conform } from "./pkg-bundler/claricle_wasm.js";
+import { convert, supports, formats, conform, repair } from "./pkg-bundler/claricle_wasm.js";
 ```
 
 Both browser targets produce the same JavaScript API as the Node.js build.
@@ -126,6 +133,19 @@ The `web` output is plain ES modules (`claricle_wasm.js` + `claricle_wasm_bg.was
     bytes throw `DecodeError`. For PostScript, grammar failures are findings in
     the returned report (`kind: "grammar"`, requirement
     `postscript.grammar.syntax`) rather than a thrown error.
+* `repair(bytes, format)` — deterministically repairs SVG bytes through the
+  hub (`format` must be `svg`) and returns `{ bytes: Uint8Array, fixes:
+  [{ code, message, details }], changed: boolean }`. Fix codes match the
+  Ruby implementation: `svg.illegal_character_removed` (XML 1.0 illegal
+  characters removed), `svg.xml_declaration_position` (leading whitespace
+  before an XML declaration removed), `svg.namespace_declaration_added`
+  (missing or empty root SVG namespace declaration added for a default or
+  prefixed `svg` root), and `viewbox_generation` (a root `svg` with `width`
+  and `height` and a missing/empty `viewBox` gets `viewBox="0 0 W H"`). A
+  no-op repair returns the input bytes verbatim (`changed: false`,
+  `fixes: []`). A non-SVG format throws `NoRepair` (`kind: "no_repair"`,
+  `format`); malformed SVG throws `DecodeError`; an unknown format name
+  throws `ArgumentError` (`kind: "invalid_format"`).
 
 ### Loss report semantics
 
@@ -170,6 +190,7 @@ own properties:
 | `serialize` | `SerializeError` | `format`, `detail` |
 | `no_conform_lens` | `NoConformLens` | `format` |
 | `unknown_profile` | `UnknownProfile` | `format`, `profile` |
+| `no_repair` | `NoRepair` | `format` |
 | `invalid_format` | `ArgumentError` | `input` |
 
 ```js
@@ -225,9 +246,11 @@ fetches it asynchronously in `init()`.
 ## Crate layout
 
 * `src/api.rs` — the pure-Rust hub surface (`formats`, `supports`,
-  `convert`, `conform`, `LossView`, `WasmError`), unit-tested natively.
+  `convert`, `conform`, `repair`, `LossView`, `WasmError`), unit-tested
+  natively.
 * `src/wasm.rs` — the wasm-bindgen exports (`convert`, `supports`,
-  `formats`, `conform`), mapping `api` results onto JS values and errors.
+  `formats`, `conform`, `repair`), mapping `api` results onto JS values and
+  errors.
 * `package.json` — the npm package manifest (version 0.1.0, matching the
   crate; BSD-2-Clause).
 * `scripts/build-npm.sh` — the reproducible package builder (cargo build ->

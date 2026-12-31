@@ -207,7 +207,8 @@ fn dispatch_initialize_lists_tools_and_pings() {
             "claricle_formats",
             "claricle_supports",
             "claricle_convert",
-            "claricle_conform"
+            "claricle_conform",
+            "claricle_repair"
         ]
     );
     for tool in tools {
@@ -615,6 +616,142 @@ fn claricle_convert_wmf_and_conform_postscript() {
 }
 
 #[test]
+fn claricle_repair_fixes_namespace_illegal_characters_and_viewbox() {
+    let input = "<svg width=\"64\" height=\"64\"><text>a\u{0001}b</text></svg>";
+    let result = tool_call_result(
+        "claricle_repair",
+        json!({
+            "bytes_base64": base64::encode(input.as_bytes()),
+            "format": "svg"
+        }),
+    );
+    assert_eq!(result["isError"], false);
+    let body = &result["structuredContent"];
+    assert_eq!(body["changed"], true);
+    let fixes = body["fixes"].as_array().expect("fixes is an array");
+    let codes: Vec<&str> = fixes
+        .iter()
+        .map(|fix| fix["code"].as_str().expect("fix code is a string"))
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            "svg.illegal_character_removed",
+            "svg.namespace_declaration_added",
+            "viewbox_generation"
+        ]
+    );
+    assert_eq!(
+        fixes[0]["message"],
+        "Removed 1 character(s) not permitted by XML 1.0"
+    );
+    assert_eq!(fixes[0]["details"]["count"], 1);
+    assert_eq!(fixes[0]["details"]["codepoints"], json!(["U+0001"]));
+    assert_eq!(fixes[1]["details"]["attribute"], "xmlns");
+    assert_eq!(fixes[1]["details"]["value"], "http://www.w3.org/2000/svg");
+    assert_eq!(fixes[2]["details"]["remediation"], "ViewboxRemediation");
+    let bytes = base64::decode(
+        body["bytes_base64"]
+            .as_str()
+            .expect("bytes_base64 is a string"),
+    )
+    .expect("repaired bytes are base64");
+    let output = String::from_utf8(bytes).expect("repaired SVG is UTF-8");
+    assert!(
+        output.contains("xmlns=\"http://www.w3.org/2000/svg\""),
+        "{output}"
+    );
+    assert!(output.contains("viewBox=\"0 0 64 64\""), "{output}");
+    assert!(output.contains("<text>ab</text>"), "{output}");
+    assert!(!output.contains('\u{0001}'), "{output}");
+
+    // The text content mirrors the structured content.
+    let text = result["content"][0]["text"]
+        .as_str()
+        .expect("text content is a string");
+    let parsed: Value = serde_json::from_str(text).expect("text content is JSON");
+    assert_eq!(&parsed, body);
+}
+
+#[test]
+fn claricle_repair_noop_returns_the_input_bytes_verbatim() {
+    let input = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\" \
+viewBox=\"0 0 16 16\"><rect width=\"16\" height=\"16\"/></svg>";
+    let result = tool_call_result(
+        "claricle_repair",
+        json!({
+            "bytes_base64": base64::encode(input.as_bytes()),
+            "format": "svg"
+        }),
+    );
+    assert_eq!(result["isError"], false);
+    let body = &result["structuredContent"];
+    assert_eq!(body["changed"], false);
+    assert_eq!(body["fixes"], json!([]));
+    let bytes = base64::decode(
+        body["bytes_base64"]
+            .as_str()
+            .expect("bytes_base64 is a string"),
+    )
+    .expect("repaired bytes are base64");
+    assert_eq!(bytes, input.as_bytes());
+}
+
+#[test]
+fn claricle_repair_malformed_svg_maps_to_decode_error() {
+    let result = tool_call_result(
+        "claricle_repair",
+        json!({
+            "bytes_base64": base64::encode(b"<svg xmlns=\"http://www.w3.org/2000/svg\"><rect></svg>"),
+            "format": "svg"
+        }),
+    );
+    let error = tool_error(&result);
+    assert_eq!(error["kind"], "decode");
+    assert_eq!(error["class"], "DecodeError");
+    assert_eq!(error["format"], "svg");
+    assert!(error["detail"].is_string());
+}
+
+#[test]
+fn claricle_repair_non_svg_maps_to_no_repair_error() {
+    let result = tool_call_result(
+        "claricle_repair",
+        json!({
+            "bytes_base64": base64::encode(&plain_pdf()),
+            "format": "pdf"
+        }),
+    );
+    let error = tool_error(&result);
+    assert_eq!(error["kind"], "no_repair");
+    assert_eq!(error["class"], "NoRepair");
+    assert_eq!(error["format"], "pdf");
+    assert!(error["message"]
+        .as_str()
+        .expect("message is a string")
+        .contains("not supported for repair"));
+
+    // Unknown format names and invalid base64 keep the existing argument
+    // error mapping.
+    let result = tool_call_result(
+        "claricle_repair",
+        json!({ "bytes_base64": base64::encode(b"<svg/>"), "format": "webpx" }),
+    );
+    let error = tool_error(&result);
+    assert_eq!(error["kind"], "invalid_format");
+    assert_eq!(error["class"], "ArgumentError");
+    assert_eq!(error["input"], "webpx");
+
+    let result = tool_call_result(
+        "claricle_repair",
+        json!({ "bytes_base64": "not base64!!!", "format": "svg" }),
+    );
+    let error = tool_error(&result);
+    assert_eq!(error["kind"], "invalid_base64");
+    assert_eq!(error["class"], "ArgumentError");
+}
+
+#[test]
 fn invalid_arguments_and_protocol_errors_are_reported_without_panicking() {
     // Malformed base64 is a structured tool error.
     let result = tool_call_result(
@@ -784,7 +921,7 @@ fn stdio_binary_exchanges_a_full_mcp_session() {
         responses[2]["result"]["tools"]
             .as_array()
             .map(|tools| tools.len()),
-        Some(4)
+        Some(5)
     );
 
     assert_eq!(responses[3]["id"], 4);

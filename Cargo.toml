@@ -50,6 +50,10 @@ eikopixel-heic = "0.1.0"
 # projections.
 eikomatrix = "0.1.0"
 eikomatrix-qr = "0.1.1"
+# Structured repair fix records (code, message, details JSON), shared by the
+# MCP and wasm surfaces.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [workspace]
 # The root crate is the hub; claricle-wasm is the wasm-bindgen binding and
