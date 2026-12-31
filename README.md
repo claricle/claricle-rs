@@ -164,12 +164,85 @@ Some common sources of projection loss are:
 (converted bytes + loss report), `supports`, `formats` and `conform`
 (diagnostics-v1 report), with structured JS error mapping. Its pure-Rust
 surface (`claricle-wasm/src/api.rs`) is unit-tested natively; see
-`claricle-wasm/README.md` for the JavaScript surface.
+`claricle-wasm/README.md` for the full JavaScript surface and build notes.
+
+### npm (Node.js)
 
 ```sh
-cargo test -p claricle-wasm
-cargo build -p claricle-wasm --target wasm32-unknown-unknown
+npm install claricle-wasm
 ```
+
+```js
+const { convert, supports, formats, conform } = require("claricle-wasm");
+
+formats();                  // ["svg", "emf", "cgm", "pdf", "ps", "png", "dib", "qr"]
+supports("svg", "png");    // true
+supports("png", "svg");    // true (raster -> vector tracing)
+const { bytes, loss } = convert(inputBytes, "svg", "png");
+// bytes: Uint8Array; loss: { faithful, entries: [{ code, detail }] }
+const report = conform(pdfBytes, "pdf", "pdfa4"); // diagnostics-v1 report
+```
+
+The npm package (`claricle-wasm` 0.1.0) ships the wasm-bindgen `nodejs`
+build (`claricle_wasm.js`, `claricle_wasm.d.ts`, `claricle_wasm_bg.wasm`).
+Byte inputs and outputs are `Uint8Array`s (a Node `Buffer` works too); the
+wasm API does not use base64.
+
+### Browser and bundlers
+
+The npm default entry is the Node.js build. For browsers, build the `web`
+(ES module + `init()`) or `bundler` target with the build script:
+
+```sh
+claricle-wasm/scripts/build-npm.sh --target web      # -> claricle-wasm/pkg-web/
+claricle-wasm/scripts/build-npm.sh --target bundler  # -> claricle-wasm/pkg-bundler/
+```
+
+```js
+import init, { convert, supports, formats, conform } from "./pkg-web/claricle_wasm.js";
+await init();
+const { bytes, loss } = convert(inputBytes, "svg", "png");
+```
+
+The `bundler` target is an ES module for bundlers with WebAssembly ESM
+imports (e.g. webpack 5); it needs no explicit `init()`.
+
+### Loss report and conformance
+
+`convert` returns `{ bytes: Uint8Array, loss: { faithful, entries: [{ code,
+detail }] } }`: `faithful: true` means nothing was lost (`entries: []`);
+`faithful: false` lists the recorded losses in projection order while still
+returning the converted bytes when the target can be produced (e.g.
+`svg -> pdf` records `run-device-paint`). When a projection refuses what it
+cannot carry, `convert` throws a `ProjectionError` (`err.kind =
+"projection"`) whose `err.loss` is the same report; unknown format names
+throw `ArgumentError`, same-format pairs `UnsupportedConversion`, bad input
+`DecodeError`. `conform(bytes, format, profile?)` runs the Rust lens (`pdf`:
+`pdfa4`, `pdfua2`, `wtpdf`, default `structural`; `cgm`: `webcgm21`) and
+returns the diagnostics-v1 report object; formats without a lens throw
+`NoConformLens`, an unknown profile `UnknownProfile`. See
+`claricle-wasm/README.md` for the complete error table and loss codes.
+
+### Size and build
+
+The single `claricle_wasm_bg.wasm` contains the whole hub (all format
+models, the raster/tracing lanes and the PDF/CGM conformance lenses) with no
+per-format tree shaking (`claricle_wasm_bg.wasm` was 2.41 MiB after
+wasm-bindgen and 2.05 MiB after optional `wasm-opt -Oz` in the 0.1.0 build;
+the `npm pack` tarball is 847 kB). Serve the wasm with
+`Content-Type: application/wasm` and gzip/brotli compression in browsers.
+
+```sh
+cargo test -p claricle-wasm --locked
+claricle-wasm/scripts/build-npm.sh      # builds claricle-wasm/pkg (gitignored)
+node claricle-wasm/js/smoke.mjs         # full-matrix Node smoke test
+```
+
+The build needs the `wasm32-unknown-unknown` target, a wasm-bindgen CLI
+matching the crate version in `Cargo.lock` (`cargo install wasm-bindgen-cli
+--version 0.2.132 --locked`), and a wasm32-capable C compiler for `libz-sys`
+(Homebrew LLVM clang/llvm-ar on macOS, or clang/llvm-ar on Linux — the build
+script auto-detects the macOS toolchain and CI installs the Ubuntu packages).
 
 ## MCP server
 

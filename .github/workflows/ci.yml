@@ -28,3 +28,38 @@ jobs:
 
       - name: Run tests
         run: cargo test --locked
+
+  wasm:
+    name: WebAssembly (npm)
+    runs-on: ubuntu-latest
+    env:
+      CC_wasm32_unknown_unknown: clang
+      AR_wasm32_unknown_unknown: llvm-ar
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install the wasm C toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang lld llvm
+
+      - name: Install wasm-bindgen-cli pinned to Cargo.lock
+        run: |
+          set -euo pipefail
+          version=$(python3 -c 'import tomllib; print(next(p["version"] for p in tomllib.load(open("Cargo.lock", "rb"))["package"] if p["name"] == "wasm-bindgen"))')
+          echo "wasm-bindgen crate version: ${version}"
+          cargo install wasm-bindgen-cli --version "${version}" --locked
+
+      - name: Build the npm package
+        run: claricle-wasm/scripts/build-npm.sh
+
+      - name: Run the Node smoke test
+        run: node claricle-wasm/js/smoke.mjs

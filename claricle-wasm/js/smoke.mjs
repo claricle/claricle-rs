@@ -1,0 +1,671 @@
+#!/usr/bin/env node
+// Node smoke test for the claricle-wasm npm package.
+//
+// Loads the built package (claricle-wasm/pkg by default, or the path given as
+// the first argument / in CLARICLE_WASM_PKG) and exercises the hub on wasm32:
+// the format catalog and the full supports matrix, the raster lane
+// (SVG <-> PNG, PNG <-> DIB), the vector lane (EMF, PDF, PS/EPS, CGM), the
+// raster -> vector tracing lane, the QR lane, the conformance lens, the
+// loss-report shape and the structured error mapping. Every supported pair in
+// the 8x8 matrix is converted (either bytes + loss or a loud projection
+// refusal).
+//
+// Prints one PASS/FAIL line per check and exits non-zero when any check
+// fails. Build the package first:
+//
+//   claricle-wasm/scripts/build-npm.sh
+//
+// Then run:
+//
+//   node claricle-wasm/js/smoke.mjs [path-to-pkg]
+
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const packageArg = process.argv[2] || process.env.CLARICLE_WASM_PKG || path.resolve(here, "../pkg");
+
+function resolveEntry(candidate) {
+  let resolved = path.resolve(candidate);
+  const stat = fs.statSync(resolved);
+  if (stat.isDirectory()) {
+    const manifest = JSON.parse(fs.readFileSync(path.join(resolved, "package.json"), "utf8"));
+    resolved = path.join(resolved, manifest.main || "claricle_wasm.js");
+  }
+  return resolved;
+}
+
+let entry;
+let api;
+try {
+  entry = resolveEntry(packageArg);
+  const loaded = await import(pathToFileURL(entry).href);
+  api = loaded && typeof loaded.convert === "function" ? loaded : loaded.default;
+  if (!api || typeof api.convert !== "function") {
+    throw new Error(`${entry} does not export convert/supports/formats/conform`);
+  }
+} catch (error) {
+  console.log(`FAIL load package ${packageArg}: ${error && error.message ? error.message : error}`);
+  process.exit(1);
+}
+
+const { convert, supports, formats, conform } = api;
+
+let passed = 0;
+let failed = 0;
+
+function record(ok, name, detail) {
+  if (ok) {
+    passed += 1;
+    console.log(`PASS ${name}${detail ? ` (${detail})` : ""}`);
+  } else {
+    failed += 1;
+    console.log(`FAIL ${name}${detail ? `: ${detail}` : ""}`);
+  }
+}
+
+function check(name, fn) {
+  try {
+    record(true, name, fn());
+  } catch (error) {
+    const message =
+      error && error.stack ? String(error.stack).split("\n").slice(0, 2).join(" | ") : String(error);
+    record(false, name, message);
+  }
+}
+
+function must(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+const utf8 = (text) => new TextEncoder().encode(text);
+const latin1 = (bytes, start, length) =>
+  Buffer.from(bytes.subarray(start, start + length)).toString("latin1");
+
+function concatBytes(parts) {
+  const total = parts.reduce((sum, part) => sum + part.length, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
+}
+
+function startsWithBytes(bytes, expected) {
+  return bytes.length >= expected.length && expected.every((value, index) => bytes[index] === value);
+}
+
+function bytesEqual(left, right) {
+  return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+function pngSize(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return { width: view.getUint32(16), height: view.getUint32(20) };
+}
+
+function assertLossShape(loss, context) {
+  must(loss !== null && typeof loss === "object", `${context}: loss is not an object`);
+  must(typeof loss.faithful === "boolean", `${context}: loss.faithful is not a boolean`);
+  must(Array.isArray(loss.entries), `${context}: loss.entries is not an array`);
+  for (const entry of loss.entries) {
+    must(entry !== null && typeof entry === "object", `${context}: loss entry is not an object`);
+    must(
+      typeof entry.code === "string" && entry.code.length > 0,
+      `${context}: loss entry code is missing`,
+    );
+    must(typeof entry.detail === "string", `${context}: loss entry detail is not a string`);
+  }
+  must(
+    loss.faithful === (loss.entries.length === 0),
+    `${context}: faithful=${loss.faithful} disagrees with ${loss.entries.length} entries`,
+  );
+}
+
+function lossCodes(loss) {
+  return [...new Set(loss.entries.map((entry) => entry.code))].join(",");
+}
+
+function expectError(fn, expected, context) {
+  let thrown;
+  try {
+    fn();
+  } catch (error) {
+    thrown = error;
+  }
+  must(thrown !== undefined, `${context}: expected a thrown Error, none was thrown`);
+  must(thrown instanceof Error, `${context}: thrown value is not an Error`);
+  for (const [key, value] of Object.entries(expected)) {
+    must(
+      thrown[key] === value,
+      `${context}: err.${key} is ${JSON.stringify(thrown[key])}, expected ${JSON.stringify(value)}`,
+    );
+  }
+  return thrown;
+}
+
+// ---------------------------------------------------------------------------
+// Fixtures (the same ones the native hub tests use).
+// ---------------------------------------------------------------------------
+
+const SIMPLE_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10">' +
+  '<rect x="1" y="1" width="4" height="4" fill="#ff0000"/></svg>';
+
+const TEXT_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20">' +
+  '<rect x="0" y="0" width="5" height="5" fill="#000000"/>' +
+  '<text x="2" y="12" font-size="10">Hi</text></svg>';
+
+const SIMPLE_PS =
+  "%!PS-Adobe-3.0\n" +
+  "%%BoundingBox: 0 0 100 100\n" +
+  "0.8 0 0 setrgbcolor\n" +
+  "newpath 10 20 moveto 40 20 lineto 40 50 lineto 10 50 lineto closepath fill\n" +
+  "showpage\n";
+
+const SIMPLE_EPS =
+  "%!PS-Adobe-3.0 EPSF-3.0\n" +
+  "%%BoundingBox: 0 0 100 100\n" +
+  "0 0 1 setrgbcolor\n" +
+  "newpath 10 10 moveto 50 10 lineto 50 50 lineto 10 50 lineto closepath fill\n" +
+  "showpage\n";
+
+// A minimal binary CGM (ISO/IEC 8632-3 short-form elements) drawing one
+// green-filled polygon: the same fixture as claricle's `cgm_fill_fixture`.
+function cgmString(value) {
+  const bytes = utf8(value);
+  return concatBytes([new Uint8Array([bytes.length]), bytes]);
+}
+
+function cgmI16(values) {
+  const out = new Uint8Array(values.length * 2);
+  values.forEach((value, index) => {
+    out[index * 2] = (value >> 8) & 0xff;
+    out[index * 2 + 1] = value & 0xff;
+  });
+  return out;
+}
+
+function cgmShort(classId, elementId, params) {
+  must(params.length < 31, "CGM short-form element params exceed 30 bytes");
+  const header = ((classId & 0xf) << 12) | ((elementId & 0x7f) << 5) | params.length;
+  const out = new Uint8Array(2 + params.length + (params.length % 2));
+  out[0] = (header >> 8) & 0xff;
+  out[1] = header & 0xff;
+  out.set(params, 2);
+  return out;
+}
+
+const CGM_FILL_FIXTURE = concatBytes([
+  cgmShort(0, 1, cgmString("fixture")), // BEGIN METAFILE
+  cgmShort(1, 1, cgmI16([1])), // METAFILE VERSION 1
+  cgmShort(0, 3, cgmString("P")), // BEGIN PICTURE
+  cgmShort(2, 2, cgmI16([1])), // COLOUR SELECTION MODE direct
+  cgmShort(2, 6, cgmI16([0, 0, 200, 100])), // VDC EXTENT
+  cgmShort(2, 3, cgmI16([0])), // LINE WIDTH SPEC MODE absolute
+  cgmShort(2, 5, cgmI16([0])), // EDGE WIDTH SPEC MODE absolute
+  cgmShort(0, 4, new Uint8Array(0)), // BEGIN PICTURE BODY
+  cgmShort(5, 22, cgmI16([1])), // INTERIOR STYLE solid
+  cgmShort(5, 23, new Uint8Array([0, 255, 0])), // FILL COLOUR green
+  cgmShort(4, 7, cgmI16([20, 10, 60, 10, 60, 50, 20, 50])), // POLYGON
+  cgmShort(0, 5, new Uint8Array(0)), // END PICTURE
+  cgmShort(0, 2, new Uint8Array(0)), // END METAFILE
+]);
+
+// The canonical QR bytes (the standalone PNG rendering of a version 1
+// "HELLO WORLD" symbol from eikomatrix_qr::encode / to_png with default
+// options).
+const QR_PNG_BASE64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAHQAAAB0CAYAAABUmhYnAAACw0lEQVR4nO2ZUW7FIAwEc/9Lu/8gPXe1xiHWjMQXsLaZSK3aJ2AUT8AoEDoMhA4DocNA6DAQOgyEDgOhw0DoMBA6DIQOA6HDQOgwEDoMhA7DFvo8T+ty+3P3b5tv6zdMbh84u6/u3zbf1m+Y3D5wdl/dv22+rd8wuX3g7L66f9t8W79hUt2Qmv/2B+GC0GQfoW4AQi0Qmuwj1A04/OCnhVTvd8+35YUJQhGKUCFfBaEIXQIQilCE/j9fBaEIXQIQitDKgW+rj1CEIvTm+ghF6LeEdue7D+zWV0GoeB6hagBCLRAqnkeoGiA+oLuy+qf3u+dTQai43z2fCkLF/e75VBAq7nfPp1L/Ux5eBaHDQOgwEDqM9j/OV+93n3+7XpofJghFaOl+9/m366X5YYLQYUK3wOexlluv+vzpvPJ+ohiE9t7f8qIYhPbe3/KiGIT23t/yohlXuPuBVH8A1R+oC0LFftV5ukGo2K86TzcIFftV5+nm9X9wZ3lqvep+q/s7LRyhCF0CEFqa74JQhCaBhx+4+sGr+zvdT9pvFIPQs/2k/UYxCD3bT9pvFIPQs/2k/cbHOf1gp+8jdAGhS158HIQuefFxELrkhYn6S4O7qlHzVUGn+9/qhwlCf+8jFKEWCEXoEnD5g7v9qXndArf6YYLQ3+e7QWhxHkKL8xHqBogDVj+QK7C6f3e5IBShS0Dxg1Tnd/ePUIQi1OnPrVfdTzUIDa0eQhFaej/NDxOEev1UM/6XIrdedb/u+TQvTBCq9eueT/PCBKFav+75NC9MEKr1655P88KkuqHT+a4wNV+t74JQhC4BCP2Zr9Z3QShClwDxgdyl1s/Ou/O4IFSsn51353FBqFg/O+/O44JQsX523p3H5TqhcBcIHQZCh4HQYSB0GAgdBkKHgdBhIHQYCB0GQoeB0GEgdBgIHQZCh4HQYfwBKmMBOVaWU8EAAAAASUVORK5CYII=";
+const QR_PNG = new Uint8Array(Buffer.from(QR_PNG_BASE64, "base64"));
+
+// ---------------------------------------------------------------------------
+// Package / wasm size report.
+// ---------------------------------------------------------------------------
+
+const wasmPath = entry.replace(/\.js$/, "_bg.wasm");
+const wasmSize = fs.existsSync(wasmPath) ? fs.statSync(wasmPath).size : null;
+
+console.log("# claricle-wasm Node smoke test");
+console.log(`# node: ${process.version}`);
+console.log(`# package entry: ${entry}`);
+console.log(
+  `# wasm: ${wasmPath} ${wasmSize === null ? "(missing)" : `(${wasmSize} bytes, ${(wasmSize / (1024 * 1024)).toFixed(2)} MiB)`}`,
+);
+
+// ---------------------------------------------------------------------------
+// Fixture map: one valid source document per hub format.
+// ---------------------------------------------------------------------------
+
+let fixture;
+try {
+  const svg = utf8(SIMPLE_SVG);
+  const cgm = CGM_FILL_FIXTURE;
+  const ps = utf8(SIMPLE_PS);
+  const emf = convert(svg, "svg", "emf").bytes;
+  const png = convert(svg, "svg", "png").bytes;
+  const dib = convert(png, "png", "dib").bytes;
+  const pdf = convert(cgm, "cgm", "pdf").bytes;
+  fixture = { svg, emf, cgm, pdf, ps, png, dib, qr: QR_PNG };
+  record(
+    true,
+    "fixtures prepare one source document per format",
+    Object.entries(fixture)
+      .map(([name, bytes]) => `${name}=${bytes.length}`)
+      .join(" "),
+  );
+} catch (error) {
+  record(false, "fixtures prepare one source document per format", error && error.message ? error.message : String(error));
+  console.log(`SUMMARY ${passed} passed, ${failed} failed`);
+  process.exit(1);
+}
+
+// ---------------------------------------------------------------------------
+// Named surface checks.
+// ---------------------------------------------------------------------------
+
+check("formats returns the hub formats in canonical order", () => {
+  const got = formats();
+  must(Array.isArray(got), `formats() returned ${typeof got}`);
+  const expected = ["svg", "emf", "cgm", "pdf", "ps", "png", "dib", "qr"];
+  must(
+    got.length === expected.length && expected.every((name, index) => got[index] === name),
+    `got ${JSON.stringify(got)}`,
+  );
+  return got.join(",");
+});
+
+check("supports answers the full 8x8 matrix", () => {
+  const names = formats();
+  let supported = 0;
+  let sameFormat = 0;
+  for (const from of names) {
+    for (const to of names) {
+      const expected = from !== to;
+      const got = supports(from, to);
+      must(got === expected, `supports(${from}, ${to}) = ${got}, expected ${expected}`);
+      if (got) supported += 1;
+      else sameFormat += 1;
+    }
+  }
+  must(supported === 56, `expected 56 supported pairs, got ${supported}`);
+  must(sameFormat === 8, `expected 8 same-format pairs, got ${sameFormat}`);
+  must(supports("SVG", " PNG ") === true, "format names must match case-insensitively");
+  must(supports("png", "svg") === true, "raster -> vector tracing must be wired");
+  must(supports("png", "dib") === true, "png -> dib must be wired");
+  return `${supported} supported, ${sameFormat} same-format`;
+});
+
+check("svg -> png rasterizes and reports a faithful loss", () => {
+  const result = convert(fixture.svg, "svg", "png");
+  must(result.bytes instanceof Uint8Array, "bytes is not a Uint8Array");
+  must(startsWithBytes(result.bytes, PNG_SIGNATURE), "missing PNG signature");
+  const size = pngSize(result.bytes);
+  must(size.width === 10 && size.height === 10, `got ${size.width}x${size.height}`);
+  assertLossShape(result.loss, "svg -> png");
+  must(result.loss.faithful === true, `loss is not faithful: ${JSON.stringify(result.loss)}`);
+  return `${result.bytes.length} bytes, ${size.width}x${size.height} PNG`;
+});
+
+check("png -> svg traces the raster back to vector", () => {
+  const result = convert(fixture.png, "png", "svg");
+  assertLossShape(result.loss, "png -> svg");
+  const svg = new TextDecoder().decode(result.bytes);
+  must(svg.includes("<svg"), "output is not SVG");
+  must(svg.toUpperCase().includes("#FF0000"), "traced SVG lost the red fill");
+  must(result.loss.faithful === true, `trace is not faithful: ${JSON.stringify(result.loss)}`);
+  return `${result.bytes.length} bytes, faithful=${result.loss.faithful}`;
+});
+
+check("png -> dib encodes a DIB", () => {
+  const result = convert(fixture.png, "png", "dib");
+  must(result.bytes instanceof Uint8Array && result.bytes.length > 4, "empty DIB");
+  must(
+    result.bytes[0] === 40 && result.bytes[1] === 0 && result.bytes[2] === 0 && result.bytes[3] === 0,
+    "BITMAPINFOHEADER biSize is not 40",
+  );
+  assertLossShape(result.loss, "png -> dib");
+  must(result.loss.faithful === true, `png -> dib loss is not faithful: ${JSON.stringify(result.loss)}`);
+  return `${result.bytes.length} bytes`;
+});
+
+check("dib -> png encodes a PNG", () => {
+  const result = convert(fixture.dib, "dib", "png");
+  must(startsWithBytes(result.bytes, PNG_SIGNATURE), "missing PNG signature");
+  const size = pngSize(result.bytes);
+  must(size.width === 10 && size.height === 10, `got ${size.width}x${size.height}`);
+  assertLossShape(result.loss, "dib -> png");
+  must(result.loss.faithful === true, `dib -> png loss is not faithful: ${JSON.stringify(result.loss)}`);
+  return `${result.bytes.length} bytes`;
+});
+
+check("svg -> emf produces an EMF container", () => {
+  const result = convert(fixture.svg, "svg", "emf");
+  must(
+    result.bytes[0] === 1 && result.bytes[1] === 0 && result.bytes[2] === 0 && result.bytes[3] === 0,
+    "EMF header record type is not 1",
+  );
+  must(latin1(result.bytes, 40, 4) === " EMF", "missing EMF signature at offset 40");
+  assertLossShape(result.loss, "svg -> emf");
+  must(result.loss.faithful === true, `svg -> emf loss is not faithful: ${JSON.stringify(result.loss)}`);
+  return `${result.bytes.length} bytes`;
+});
+
+check("pdf -> svg converts a PDF page", () => {
+  const result = convert(fixture.pdf, "pdf", "svg");
+  assertLossShape(result.loss, "pdf -> svg");
+  const svg = new TextDecoder().decode(result.bytes);
+  must(svg.startsWith("<?xml") && svg.includes("<svg"), "output is not SVG");
+  return `${result.bytes.length} bytes, faithful=${result.loss.faithful}`;
+});
+
+check("pdf -> png rasterizes a PDF page", () => {
+  const result = convert(fixture.pdf, "pdf", "png");
+  must(startsWithBytes(result.bytes, PNG_SIGNATURE), "missing PNG signature");
+  const size = pngSize(result.bytes);
+  must(size.width > 0 && size.height > 0, `got ${size.width}x${size.height}`);
+  assertLossShape(result.loss, "pdf -> png");
+  return `${result.bytes.length} bytes, ${size.width}x${size.height}, faithful=${result.loss.faithful}`;
+});
+
+check("ps -> svg converts a PostScript page", () => {
+  const result = convert(fixture.ps, "ps", "svg");
+  assertLossShape(result.loss, "ps -> svg");
+  const svg = new TextDecoder().decode(result.bytes);
+  must(svg.startsWith("<?xml") && svg.includes("<svg"), "output is not SVG");
+  must(result.loss.faithful === true, `ps -> svg is not faithful: ${JSON.stringify(result.loss)}`);
+  return `${result.bytes.length} bytes, faithful=${result.loss.faithful}`;
+});
+
+check("eps -> svg converts an EPS document", () => {
+  const result = convert(utf8(SIMPLE_EPS), "ps", "svg");
+  assertLossShape(result.loss, "eps -> svg");
+  const svg = new TextDecoder().decode(result.bytes);
+  must(svg.startsWith("<?xml") && svg.includes("<svg"), "output is not SVG");
+  return `${result.bytes.length} bytes, faithful=${result.loss.faithful}`;
+});
+
+check("ps -> png rasterizes a PostScript page", () => {
+  const result = convert(fixture.ps, "ps", "png");
+  must(startsWithBytes(result.bytes, PNG_SIGNATURE), "missing PNG signature");
+  const size = pngSize(result.bytes);
+  must(size.width === 100 && size.height === 100, `got ${size.width}x${size.height}`);
+  assertLossShape(result.loss, "ps -> png");
+  must(result.loss.faithful === true, `ps -> png is not faithful: ${JSON.stringify(result.loss)}`);
+  return `${result.bytes.length} bytes, ${size.width}x${size.height}`;
+});
+
+check("cgm -> svg converts a CGM metafile", () => {
+  const result = convert(fixture.cgm, "cgm", "svg");
+  assertLossShape(result.loss, "cgm -> svg");
+  const svg = new TextDecoder().decode(result.bytes);
+  must(svg.startsWith("<?xml") && svg.includes("<svg"), "output is not SVG");
+  must(result.loss.faithful === true, `cgm -> svg is not faithful: ${JSON.stringify(result.loss)}`);
+  return `${result.bytes.length} bytes, faithful=${result.loss.faithful}`;
+});
+
+check("qr -> svg projects the QR symbol", () => {
+  const result = convert(fixture.qr, "qr", "svg");
+  assertLossShape(result.loss, "qr -> svg");
+  const svg = new TextDecoder().decode(result.bytes);
+  must(svg.includes("<svg"), "output is not SVG");
+  must(result.loss.faithful === true, `qr -> svg is not faithful: ${JSON.stringify(result.loss)}`);
+  return `${result.bytes.length} bytes, faithful=${result.loss.faithful}`;
+});
+
+check("qr -> svg -> qr round-trips the symbol through the drawing model", () => {
+  const firstSvg = convert(fixture.qr, "qr", "svg").bytes;
+  const back = convert(firstSvg, "svg", "qr");
+  assertLossShape(back.loss, "svg -> qr");
+  must(back.loss.faithful === true, `svg -> qr is not faithful: ${JSON.stringify(back.loss)}`);
+  must(startsWithBytes(back.bytes, PNG_SIGNATURE), "svg -> qr output is not a PNG");
+  const size = pngSize(back.bytes);
+  must(size.width === 116 && size.height === 116, `got ${size.width}x${size.height}`);
+  // The recovered symbol draws identically and re-encodes idempotently. (The
+  // compressed IDAT bytes may differ from the fixture's: deflate output is
+  // not guaranteed identical across zlib backends.)
+  const secondSvg = convert(back.bytes, "qr", "svg").bytes;
+  must(bytesEqual(secondSvg, firstSvg), "qr -> svg -> qr changed the symbol drawing");
+  const canonical = convert(secondSvg, "svg", "qr").bytes;
+  must(bytesEqual(canonical, back.bytes), "canonical QR bytes are not idempotent");
+  return `${back.bytes.length} bytes, ${size.width}x${size.height}, same drawing`;
+});
+
+check("svg -> pdf returns bytes with a loud loss report", () => {
+  const result = convert(fixture.svg, "svg", "pdf");
+  must(startsWithBytes(result.bytes, utf8("%PDF-")), "missing PDF header");
+  assertLossShape(result.loss, "svg -> pdf");
+  must(result.loss.faithful === false, "expected a loud loss report");
+  must(
+    result.loss.entries.some((entry) => entry.code === "run-device-paint"),
+    `expected run-device-paint, got ${JSON.stringify(result.loss.entries)}`,
+  );
+  return `${result.bytes.length} bytes, loss codes: ${lossCodes(result.loss)}`;
+});
+
+check("conform(pdf, 'pdf') returns the structural diagnostics-v1 report", () => {
+  const report = conform(fixture.pdf, "pdf");
+  must(report !== null && typeof report === "object", "report is not an object");
+  must(report.schema_version === 1, `schema_version is ${report.schema_version}`);
+  must(typeof report.valid === "boolean", "valid is not a boolean");
+  must(report.profile && report.profile.id === "structural", `profile ${JSON.stringify(report.profile)}`);
+  must(Array.isArray(report.diagnostics), "diagnostics is not an array");
+  must(report.summary && typeof report.summary.errors === "number", "summary.errors is missing");
+  must(report.valid === true, `expected a valid structural report, got diagnostics ${JSON.stringify(report.diagnostics)}`);
+  return `profile=${report.profile.id}, valid=${report.valid}, diagnostics=${report.diagnostics.length}, errors=${report.summary.errors}`;
+});
+
+check("conform(pdf, 'pdf', 'pdfa4') returns the pdf-a-4 report", () => {
+  const report = conform(fixture.pdf, "pdf", "pdfa4");
+  must(report.schema_version === 1, `schema_version is ${report.schema_version}`);
+  must(typeof report.valid === "boolean", "valid is not a boolean");
+  must(report.profile && report.profile.id === "pdf-a-4", `profile ${JSON.stringify(report.profile)}`);
+  must(Array.isArray(report.diagnostics), "diagnostics is not an array");
+  must(report.diagnostics.length > 0, "expected pdfa4 diagnostics on a plain PDF");
+  must(
+    report.diagnostics.every(
+      (diagnostic) =>
+        typeof diagnostic.kind === "string" &&
+        typeof diagnostic.requirement_id === "string" &&
+        typeof diagnostic.message === "string",
+    ),
+    `diagnostics do not carry kind/requirement_id/message: ${JSON.stringify(report.diagnostics[0])}`,
+  );
+  must(
+    report.diagnostics.some((diagnostic) => diagnostic.kind.startsWith("PDFA4-")),
+    `expected a PDFA4-* diagnostic, got ${JSON.stringify(report.diagnostics.map((diagnostic) => diagnostic.kind))}`,
+  );
+  must(report.summary && typeof report.summary.errors === "number", "summary.errors is missing");
+  must(report.valid === false, "a plain PDF must not pass the pdf-a-4 profile");
+  return `profile=${report.profile.id}, valid=${report.valid}, diagnostics=${report.diagnostics.length}, errors=${report.summary.errors}`;
+});
+
+check("conform(cgm, 'cgm') returns the webcgm21 report", () => {
+  const report = conform(fixture.cgm, "cgm");
+  must(report.schema_version === 1, `schema_version is ${report.schema_version}`);
+  must(Array.isArray(report.diagnostics), "diagnostics is not an array");
+  return `profile=${report.profile && report.profile.id}, diagnostics=${report.diagnostics.length}`;
+});
+
+// ---------------------------------------------------------------------------
+// Error mapping checks.
+// ---------------------------------------------------------------------------
+
+check("same-format conversion throws UnsupportedConversion", () => {
+  const error = expectError(
+    () => convert(fixture.svg, "svg", "svg"),
+    {
+      name: "UnsupportedConversion",
+      kind: "unsupported",
+      class: "UnsupportedConversion",
+      from: "svg",
+      to: "svg",
+    },
+    "svg -> svg",
+  );
+  must(error.message.includes("svg"), `message does not name the pair: ${error.message}`);
+  return error.message;
+});
+
+check("unknown format name throws ArgumentError (invalid_format)", () => {
+  const error = expectError(
+    () => supports("svg", "bmp"),
+    {
+      name: "ArgumentError",
+      kind: "invalid_format",
+      class: "ArgumentError",
+      input: "bmp",
+    },
+    "supports(svg, bmp)",
+  );
+  return error.message;
+});
+
+check("garbage PNG input throws DecodeError", () => {
+  const error = expectError(
+    () => convert(utf8("not a png at all"), "png", "dib"),
+    {
+      name: "DecodeError",
+      kind: "decode",
+      class: "DecodeError",
+      format: "png",
+    },
+    "png -> dib garbage",
+  );
+  must(typeof error.detail === "string" && error.detail.length > 0, "decode error detail is missing");
+  return error.message;
+});
+
+check("text rasterization throws ProjectionError carrying the loss report", () => {
+  const error = expectError(
+    () => convert(utf8(TEXT_SVG), "svg", "png"),
+    {
+      name: "ProjectionError",
+      kind: "projection",
+      class: "ProjectionError",
+    },
+    "svg text -> png",
+  );
+  assertLossShape(error.loss, "svg text -> png error.loss");
+  must(error.loss.faithful === false, "projection loss must be loud");
+  must(
+    error.loss.entries.some((entry) => entry.code === "text"),
+    `expected a text loss, got ${JSON.stringify(error.loss.entries)}`,
+  );
+  return `loss codes: ${lossCodes(error.loss)}`;
+});
+
+check("conform on a format without a Rust lens throws NoConformLens", () => {
+  expectError(
+    () => conform(fixture.svg, "svg"),
+    {
+      name: "NoConformLens",
+      kind: "no_conform_lens",
+      class: "NoConformLens",
+      format: "svg",
+    },
+    "conform(svg)",
+  );
+  return "svg has no Rust lens";
+});
+
+check("conform with an unknown profile throws UnknownProfile", () => {
+  expectError(
+    () => conform(fixture.pdf, "pdf", "not-a-profile"),
+    {
+      name: "UnknownProfile",
+      kind: "unknown_profile",
+      class: "UnknownProfile",
+      format: "pdf",
+      profile: "not-a-profile",
+    },
+    "conform(pdf, not-a-profile)",
+  );
+  return "not-a-profile";
+});
+
+check("conform on unparseable PDF bytes throws DecodeError", () => {
+  expectError(
+    () => conform(utf8("not a pdf"), "pdf"),
+    {
+      name: "DecodeError",
+      kind: "decode",
+      class: "DecodeError",
+      format: "pdf",
+    },
+    "conform(not a pdf)",
+  );
+  return "decode";
+});
+
+// ---------------------------------------------------------------------------
+// The full 8x8 conversion matrix: every supported pair must either convert
+// (bytes + loss report) or refuse loudly (Error::Projection with a loud
+// loss); every same-format pair must answer UnsupportedConversion.
+// ---------------------------------------------------------------------------
+
+const names = formats();
+let converted = 0;
+let loudRefusals = 0;
+let sameFormatRefusals = 0;
+
+for (const from of names) {
+  for (const to of names) {
+    const label = `matrix ${from} -> ${to}`;
+    if (from === to) {
+      try {
+        expectError(
+          () => convert(fixture[from], from, to),
+          { kind: "unsupported", name: "UnsupportedConversion", from, to },
+          label,
+        );
+        sameFormatRefusals += 1;
+        record(true, label, "unsupported");
+      } catch (error) {
+        record(false, label, error && error.message ? error.message : String(error));
+      }
+      continue;
+    }
+    try {
+      const result = convert(fixture[from], from, to);
+      try {
+        assertLossShape(result.loss, label);
+        must(result.bytes instanceof Uint8Array && result.bytes.length > 0, "empty result bytes");
+        converted += 1;
+        record(true, label, `ok faithful=${result.loss.faithful} entries=${result.loss.entries.length} bytes=${result.bytes.length}`);
+      } catch (shapeError) {
+        record(false, label, shapeError.message);
+      }
+    } catch (error) {
+      if (error && error.kind === "projection") {
+        try {
+          assertLossShape(error.loss, `${label} error.loss`);
+          must(error.loss.faithful === false && error.loss.entries.length > 0, "loud refusal without a loud loss");
+          loudRefusals += 1;
+          record(true, label, `loud refusal codes=${lossCodes(error.loss)}`);
+        } catch (shapeError) {
+          record(false, label, shapeError.message);
+        }
+      } else {
+        const detail = error && error.kind
+          ? `unexpected ${error.kind}: ${error.message}`
+          : error && error.message
+            ? error.message
+            : String(error);
+        record(false, label, detail);
+      }
+    }
+  }
+}
+
+console.log(
+  `# matrix totals: ${converted} converted, ${loudRefusals} loud refusals, ${sameFormatRefusals} same-format unsupported`,
+);
+console.log(`SUMMARY ${passed} passed, ${failed} failed`);
+process.exitCode = failed === 0 ? 0 : 1;

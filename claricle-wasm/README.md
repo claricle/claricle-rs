@@ -1,19 +1,39 @@
 # claricle-wasm — WebAssembly bindings for the claricle hub
 
 wasm-bindgen bindings over the `claricle` hub crate in this workspace
-(`claricle` 0.4.3, `../`): conversion, capability queries and conformance,
-callable from JavaScript (browser or Node).
+(`claricle` 0.4.4, `../`): conversion, capability queries and conformance,
+callable from JavaScript in Node.js and in the browser.
 
-## JavaScript surface
+## Install
+
+### npm (Node.js)
+
+```sh
+npm install claricle-wasm
+```
+
+The npm package `claricle-wasm` (version 0.1.0, matching the crate) ships the
+wasm-bindgen `nodejs` build:
+
+* `claricle_wasm.js` — the CommonJS entry (`main`/`module`), with the
+  wasm-bindgen glue;
+* `claricle_wasm.d.ts` and `claricle_wasm_bg.wasm.d.ts` — TypeScript
+  declarations (`types`);
+* `claricle_wasm_bg.wasm` — the compiled hub for `wasm32-unknown-unknown`.
+
+The entry loads the `.wasm` from disk synchronously through Node's `fs`, so it
+works with `require` and with ES module `import` (no `init()` step):
 
 ```js
-import init, { convert, supports, formats, conform } from "./pkg/claricle_wasm.js";
+// CommonJS
+const { convert, supports, formats, conform } = require("claricle-wasm");
 
-await init();
+// ES modules (Node resolves the CommonJS entry and exposes its named exports)
+import { convert, supports, formats, conform } from "claricle-wasm";
+```
 
-formats();
-// ["svg", "emf", "cgm", "pdf", "ps", "png", "dib", "qr"]
-
+```js
+formats();                     // ["svg", "emf", "cgm", "pdf", "ps", "png", "dib", "qr"]
 supports("svg", "png");        // true
 supports("png", "svg");        // true (raster -> vector tracing through the drawing model)
 supports("svg", "svg");        // false (same format)
@@ -26,17 +46,105 @@ const report = conform(pdfBytes, "pdf", "pdfa4"); // diagnostics-v1 report objec
 const structural = conform(pdfBytes, "pdf");      // lens's default profile
 ```
 
+`convert`, `supports`, `conform` and `formats` take and return JavaScript
+values directly: byte inputs are `Uint8Array`s (a Node `Buffer` works too) and
+converted bytes are returned as a `Uint8Array` — the wasm API does **not** use
+base64 (base64 is the `claricle-mcp` server's JSON transport convention; the
+wasm bindings pass bytes through `&[u8]` / `Uint8Array`).
+
+### Browser and bundlers
+
+The npm package's default entry is the Node.js build. For browsers, build the
+`web` (ES modules with an explicit `init()`) or `bundler` (webpack/Vite/Rollup
+ESM) target from this repository with the build script:
+
+```sh
+# Web target: ES module + init(); output in claricle-wasm/pkg-web/
+claricle-wasm/scripts/build-npm.sh --target web
+
+# Bundler target: ESM for bundlers; output in claricle-wasm/pkg-bundler/
+claricle-wasm/scripts/build-npm.sh --target bundler
+```
+
+`web` target (no bundler; `init()` fetches `claricle_wasm_bg.wasm` next to the
+JS module — serve it with `application/wasm`):
+
+```js
+import init, { convert, supports, formats, conform } from "./pkg-web/claricle_wasm.js";
+
+await init();
+
+formats();                          // ["svg", "emf", "cgm", "pdf", "ps", "png", "dib", "qr"]
+const { bytes, loss } = convert(inputBytes, "svg", "png");
+```
+
+`bundler` target (imported as an ES module; the bundler loads the
+`claricle_wasm_bg.wasm` asset, so the bundler must support WebAssembly ESM
+imports, e.g. webpack 5; no explicit `init()` call):
+
+```js
+import { convert, supports, formats, conform } from "./pkg-bundler/claricle_wasm.js";
+```
+
+Both browser targets produce the same JavaScript API as the Node.js build.
+The `web` output is plain ES modules (`claricle_wasm.js` + `claricle_wasm_bg.wasm`
++ `.d.ts`), so it can be served without npm or a bundler.
+
+## JavaScript API
+
+* `formats()` — the hub's format names in canonical order:
+  `["svg", "emf", "cgm", "pdf", "ps", "png", "dib", "qr"]`.
+* `supports(from, to)` — whether the hub converts that pair. Format names are
+  matched case-insensitively and ignore surrounding whitespace. All 56 distinct
+  ordered pairs of the 8 formats are wired; same-format pairs are `false`.
+  An unknown format name throws `ArgumentError` (`kind: "invalid_format"`).
 * `convert(bytes, from, to)` — converts `bytes` through the hub and returns
   `{ bytes: Uint8Array, loss: { faithful, entries: [{ code, detail }] } }`.
   Format names are `svg`, `emf`, `cgm`, `pdf`, `ps`, `png`, `dib`, `qr`
-  (matched case-insensitively).
-* `supports(from, to)` — whether the hub implements that conversion pair.
-* `formats()` — the hub's format names in canonical order.
+  (`ps` also reads EPS source). Every supported pair either returns bytes with
+  a loss report or throws a loud `ProjectionError` carrying the loss report;
+  same-format pairs throw `UnsupportedConversion`.
 * `conform(bytes, format, profile?)` — runs the format's Rust conformance
-  lens (`pdf`: `pdfa4`, `pdfua2`, `wtpdf`, default `structural`; `cgm`:
-  `webcgm21`, default) and returns the diagnostics-v1 report as a plain JS
-  object (the canonical diagnostics-v1 JSON, parsed). Omitting `profile`
-  runs the lens's default profile.
+  lens and returns the diagnostics-v1 report as a plain JS object (the
+  canonical diagnostics-v1 JSON, parsed):
+  * `pdf`: profiles `pdfa4`, `pdfua2`, `wtpdf`; default `structural`;
+  * `cgm`: profile `webcgm21` (default).
+  The report object carries `schema_version` (`1`), `producer`, `profile`
+  (`{ id, citations }`), `valid` (boolean), `summary` (`{ errors, warnings,
+  infos }`), `diagnostics` (each with `severity`, `kind` (the finding code,
+    e.g. `PDFA4-001`), `requirement_id`, `message`, and optional `location`,
+    `disposition`, `citations`, `remediation`, `context`), and optional
+    `conversion`/`coverage`. Omitting `profile` runs the lens's default
+    profile. A format with no Rust lens (SVG, EMF, PS, PNG, DIB, QR) throws
+    `NoConformLens`; an undefined profile throws `UnknownProfile`; unparseable
+    bytes throw `DecodeError`.
+
+### Loss report semantics
+
+Every successful `convert` returns a loss report next to the bytes:
+
+* `faithful: true` — the conversion lost nothing; `entries` is `[]`.
+* `faithful: false` — the projection recorded losses; `entries` lists them in
+  projection order, each with a stable machine-readable `code` and a
+  human-readable `detail`. When the target can still be produced, `convert`
+  returns the bytes and the loud report together (for example `svg -> pdf`
+  records omitted device paint as `run-device-paint`).
+* When a projection cannot produce a result, or a strict projection refuses
+  what it cannot carry, `convert` throws a `ProjectionError`
+  (`err.kind === "projection"`) whose `err.loss` carries the same
+  `{ faithful, entries }` report (for example `svg -> ps` with resolved device
+  paint, or rasterizing an SVG that contains text: the `text` loss).
+
+Common loss codes, by lane:
+
+| lane | loss codes |
+| ---- | ---------- |
+| vector (`svg`, `emf`, `cgm`, `pdf`, `ps`) | `run-device-paint`, `cgm-lower-draw-field`, `cgm-lower-line-style`, `shape-approximated`, `paint-split`, `empty-paint`, `operator-unsupported`, `color-space-cmyk`, `fill-rule`, `page-multiple` |
+| matrix (`qr`) | `empty-matrix` |
+| vector -> raster (`svg`/`emf`/`cgm`/`pdf`/`ps` -> `png`/`dib`) | `text`, `image`, `pattern-fill`, `hatch-fill`, `clip-from-path` |
+| raster -> vector (tracing `png`/`dib` -> vector) | `partial-alpha`, `color-bands`, `small-region`, `polygon-limit`, `vertex-limit`, `color-space`, `empty-surface` |
+
+See the root `README.md` for the full per-format matrix and loss rules.
 
 ### Error mapping
 
@@ -63,7 +171,43 @@ try {
   error.from;    // "svg"
   error.to;      // "svg"
 }
+
+try {
+  convert(textSvg, "svg", "png");
+} catch (error) {
+  error.kind;        // "projection"
+  error.name;        // "ProjectionError"
+  error.loss;        // { faithful: false, entries: [{ code: "text", detail: "..." }] }
+}
 ```
+
+## Size
+
+The package ships one wasm module containing the whole hub — every format
+model and projection (`eikogram-svg`, `eikogram-emf`, `eikogram-cgm`,
+`eikogram-pdf`, `eikogram-ps`, `eikopixel-png`, `eikopixel-dib`,
+`eikomatrix-qr`), the rasterization and tracing lanes, and the PDF/CGM
+conformance lenses. There is no per-format tree shaking: `claricle_wasm_bg.wasm`
+is the full hub.
+
+Measured on this workspace's release `wasm32-unknown-unknown` build:
+
+* the cargo artifact `target/wasm32-unknown-unknown/release/claricle_wasm.wasm`:
+  3,167,339 bytes (3.02 MiB, with the debug/custom sections that
+  wasm-bindgen strips);
+* `claricle_wasm_bg.wasm` after `wasm-bindgen`: 2,526,324 bytes (2.41 MiB);
+* `claricle_wasm_bg.wasm` after `wasm-opt -Oz` (binaryen 130): 2,154,570 bytes
+  (2.05 MiB), a 14.7% reduction (2.41 vs 2.05 MiB);
+* `npm pack` tarball: about 847 kB, about 2.18 MB unpacked, 7 files
+  (`claricle-wasm-0.1.0.tgz`).
+
+`wasm-opt` is optional: when it is on `PATH` (or `WASM_OPT` is set) the build
+script runs `wasm-opt -Oz` on `claricle_wasm_bg.wasm`; without it the
+unoptimized wasm-bindgen output is packaged (use `--no-opt` to skip it
+explicitly). For web delivery, serve `claricle_wasm_bg.wasm` with
+`Content-Type: application/wasm` and gzip/brotli compression. The Node.js
+entry loads the wasm synchronously at `require` time; the browser `web` target
+fetches it asynchronously in `init()`.
 
 ## Crate layout
 
@@ -71,6 +215,14 @@ try {
   `convert`, `conform`, `LossView`, `WasmError`), unit-tested natively.
 * `src/wasm.rs` — the wasm-bindgen exports (`convert`, `supports`,
   `formats`, `conform`), mapping `api` results onto JS values and errors.
+* `package.json` — the npm package manifest (version 0.1.0, matching the
+  crate; BSD-2-Clause).
+* `scripts/build-npm.sh` — the reproducible package builder (cargo build ->
+  wasm-bindgen -> optional wasm-opt -> copy `package.json`/`README.md`/`LICENSE`).
+* `js/smoke.mjs` — the Node smoke test of the built package: formats,
+  supports, the raster and tracing lanes, PNG <-> DIB, SVG -> EMF, PDF/PS/EPS
+  and CGM sources, the QR lane, conformance, loss reports, the error mapping
+  and every pair of the 8x8 conversion matrix.
 
 The crate is `crate-type = ["cdylib", "rlib"]` so the same source builds for
 `wasm32-unknown-unknown` and runs natively under `cargo test`.
@@ -79,34 +231,59 @@ The crate is `crate-type = ["cdylib", "rlib"]` so the same source builds for
 
 ```sh
 # Native unit tests (the hub surface, loss shape, errors, PDF conform).
-cargo test -p claricle-wasm
+cargo test -p claricle-wasm --locked
 
-# The wasm artifact (needs the wasm32-unknown-unknown target installed for
-# the cargo/rustc on PATH):
-rustup target add wasm32-unknown-unknown
-cargo build -p claricle-wasm --target wasm32-unknown-unknown
+# Build the npm package (Node.js target) into claricle-wasm/pkg/ (gitignored).
+claricle-wasm/scripts/build-npm.sh
 
-# Optional JS glue (wasm-bindgen CLI matching the wasm-bindgen crate):
-wasm-bindgen --target web \
-  --out-dir pkg \
-  target/wasm32-unknown-unknown/release/claricle_wasm.wasm
+# Run the Node smoke test against the built package.
+node claricle-wasm/js/smoke.mjs
+
+# Browser targets (into claricle-wasm/pkg-web/ and claricle-wasm/pkg-bundler/).
+claricle-wasm/scripts/build-npm.sh --target web
+claricle-wasm/scripts/build-npm.sh --target bundler
 ```
 
-wasm32 build notes:
+Build requirements and notes:
 
+* the `wasm32-unknown-unknown` target for the cargo/rustc on `PATH`:
+  `rustup target add wasm32-unknown-unknown`;
+* a wasm-bindgen CLI whose version matches the `wasm-bindgen` crate in
+  `Cargo.lock` (0.2.132 at the time of writing): the build script verifies the
+  match and stops with the install command if it differs:
+  `cargo install wasm-bindgen-cli --version 0.2.132 --locked` (or point
+  `WASM_BINDGEN` at a matching binary);
 * `eikogram-emf` pulls `libz-sys`, whose build script compiles zlib C for the
-  wasm target. It needs a wasm32-capable C compiler; on macOS with Homebrew
-  LLVM: `CC_wasm32_unknown_unknown=/opt/homebrew/opt/llvm/bin/clang` (and
-  `AR_wasm32_unknown_unknown=/opt/homebrew/opt/llvm/bin/llvm-ar`).
+  wasm target. It needs a wasm32-capable C compiler; Apple clang has no
+  WebAssembly backend. The build script probes `/opt/homebrew/opt/llvm/bin/clang`
+  and `clang` on `PATH` and exports `CC_wasm32_unknown_unknown` /
+  `AR_wasm32_unknown_unknown` when they are unset, or set them yourself
+  (macOS with Homebrew LLVM:
+  `CC_wasm32_unknown_unknown=/opt/homebrew/opt/llvm/bin/clang
+  AR_wasm32_unknown_unknown=/opt/homebrew/opt/llvm/bin/llvm-ar`; the CI wasm job
+  installs clang/llvm and sets `CC_wasm32_unknown_unknown=clang
+  AR_wasm32_unknown_unknown=llvm-ar`);
 * `eikogram-pdf` pulls `getrandom` 0.3, which has no default backend on
   `wasm32-unknown-unknown`; the repo's `.cargo/config.toml` sets
   `--cfg getrandom_backend="wasm_js"` and this crate enables the `wasm_js`
-  feature in its `[target.'cfg(target_arch = "wasm32")'.dependencies]`.
-* Known runtime limitation: PNG encode/decode fails on
-  `wasm32-unknown-unknown` (`eikopixel-png` calls `libz-sys` `deflateInit2`
-  with null allocators, but libz-sys builds wasm32-unknown-unknown with
-  `Z_SOLO`, which has no default allocator). Vector-lane conversions
-  (`svg/emf/cgm/pdf/ps`, `dib`, `qr`) and `conform` work.
+  feature in its `[target.'cfg(target_arch = "wasm32")'.dependencies]`;
+* PNG encode/decode works on `wasm32-unknown-unknown`: `eikopixel-png` 0.2.2
+  (resolved in `Cargo.lock`) fixed the earlier `Z_SOLO` allocator failure, so
+  the raster lane (`svg -> png`, `png -> dib`, `dib -> png`, `png -> svg`
+  tracing) runs on wasm and is covered by `js/smoke.mjs`;
+* `wasm-opt` is optional (see Size).
 
-`publish = false`: this crate is shipped as a wasm-bindgen package, not a
-crates.io crate.
+### Publishing
+
+The npm package is built from this directory; only generated files plus
+`package.json`, `README.md` and `LICENSE` are published (`files` in
+`package.json`). To publish a release:
+
+```sh
+claricle-wasm/scripts/build-npm.sh
+node claricle-wasm/js/smoke.mjs
+cd claricle-wasm/pkg && npm publish --access public
+```
+
+`publish = false` in `Cargo.toml`: this crate is shipped as the npm package,
+not as a crates.io crate.
