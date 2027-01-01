@@ -118,6 +118,95 @@ fn plain_pdf() -> Vec<u8> {
     eikogram_pdf::to_bytes(&document)
 }
 
+/// A two-page PDF built through the eikogram-pdf document model and writer:
+/// page 0 draws a red rectangle at the lower left of a 100x100 page, page 1
+/// a blue rectangle at the upper right.
+fn two_page_pdf() -> Vec<u8> {
+    use eikogram_pdf::model::{Document, Object, Value};
+
+    fn page(oid: i64, contents: i64) -> Object {
+        Object::indirect(
+            Value::Dictionary(vec![
+                (Value::name(b"Type"), Value::name(b"Page")),
+                (Value::name(b"Parent"), Value::Reference { oid: 2, gen: 0 }),
+                (
+                    Value::name(b"MediaBox"),
+                    Value::Array(vec![
+                        Value::Integer(0),
+                        Value::Integer(0),
+                        Value::Integer(100),
+                        Value::Integer(100),
+                    ]),
+                ),
+                (Value::name(b"Resources"), Value::Dictionary(vec![])),
+                (
+                    Value::name(b"Contents"),
+                    Value::Reference {
+                        oid: contents,
+                        gen: 0,
+                    },
+                ),
+            ]),
+            oid,
+            0,
+        )
+    }
+
+    fn content(oid: i64, bytes: &[u8]) -> Object {
+        Object::indirect(
+            Value::Stream {
+                dict: vec![],
+                bytes: bytes.to_vec(),
+            },
+            oid,
+            0,
+        )
+    }
+
+    let mut document = Document {
+        version: Some("1.7".to_string()),
+        ..Document::default()
+    };
+    document.insert(Object::indirect(
+        Value::Dictionary(vec![
+            (Value::name(b"Type"), Value::name(b"Catalog")),
+            (Value::name(b"Pages"), Value::Reference { oid: 2, gen: 0 }),
+        ]),
+        1,
+        0,
+    ));
+    document.insert(Object::indirect(
+        Value::Dictionary(vec![
+            (Value::name(b"Type"), Value::name(b"Pages")),
+            (
+                Value::name(b"Kids"),
+                Value::Array(vec![
+                    Value::Reference { oid: 3, gen: 0 },
+                    Value::Reference { oid: 4, gen: 0 },
+                ]),
+            ),
+            (Value::name(b"Count"), Value::Integer(2)),
+        ]),
+        2,
+        0,
+    ));
+    document.insert(page(3, 5));
+    document.insert(page(4, 6));
+    document.insert(content(
+        5,
+        b"1 0 0 rg\n10 10 m 40 10 l 40 40 l 10 40 l h f\n",
+    ));
+    document.insert(content(
+        6,
+        b"0 0 1 rg\n60 60 m 90 60 l 90 90 l 60 90 l h f\n",
+    ));
+    document.trailer = Some(Value::Dictionary(vec![(
+        Value::name(b"Root"),
+        Value::Reference { oid: 1, gen: 0 },
+    )]));
+    eikogram_pdf::writer::write(&document).expect("the two-page PDF fixture writes")
+}
+
 fn request(id: Value, method: &str, params: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
 }
@@ -220,6 +309,14 @@ fn dispatch_initialize_lists_tools_and_pings() {
         convert["inputSchema"]["required"],
         json!(["bytes_base64", "from", "to"])
     );
+    assert_eq!(
+        convert["inputSchema"]["properties"]["page"]["type"],
+        "integer"
+    );
+    assert_eq!(convert["inputSchema"]["properties"]["page"]["minimum"], 0);
+    assert!(convert["description"]
+        .as_str()
+        .is_some_and(|description| description.contains("page")));
 }
 
 #[test]
@@ -446,6 +543,152 @@ fn claricle_convert_reports_loud_losses_and_maps_hub_errors() {
     assert_eq!(error["class"], "DecodeError");
     assert_eq!(error["format"], "png");
     assert!(error["detail"].is_string());
+}
+
+#[test]
+fn claricle_convert_selects_a_pdf_page() {
+    let pdf = two_page_pdf();
+    let encoded = base64::encode(&pdf);
+
+    // Omitting `page` converts the first page exactly as the hub's default
+    // conversion does.
+    let omitted = tool_call_result(
+        "claricle_convert",
+        json!({ "bytes_base64": encoded, "from": "pdf", "to": "svg" }),
+    );
+    assert_eq!(omitted["isError"], false);
+    let default_bytes = base64::decode(
+        omitted["structuredContent"]["bytes_base64"]
+            .as_str()
+            .expect("bytes_base64 is a string"),
+    )
+    .expect("converted SVG is base64");
+    assert_eq!(
+        default_bytes,
+        claricle::convert(&pdf, claricle::Format::Pdf, claricle::Format::Svg)
+            .expect("the hub converts pdf -> svg")
+            .0
+    );
+
+    // `page: 0` and `page: null` select the same first page.
+    for page in [json!(0), json!(null)] {
+        let result = tool_call_result(
+            "claricle_convert",
+            json!({
+                "bytes_base64": encoded,
+                "from": "pdf",
+                "to": "svg",
+                "page": page
+            }),
+        );
+        assert_eq!(result["isError"], false, "page {page}: {result}");
+        let bytes = base64::decode(
+            result["structuredContent"]["bytes_base64"]
+                .as_str()
+                .expect("bytes_base64 is a string"),
+        )
+        .expect("converted SVG is base64");
+        assert_eq!(
+            bytes, default_bytes,
+            "page {page} matches the default conversion"
+        );
+    }
+
+    // Page 1 selects the second page's drawing: different content.
+    let result = tool_call_result(
+        "claricle_convert",
+        json!({ "bytes_base64": encoded, "from": "pdf", "to": "svg", "page": 1 }),
+    );
+    assert_eq!(result["isError"], false);
+    let page1 = base64::decode(
+        result["structuredContent"]["bytes_base64"]
+            .as_str()
+            .expect("bytes_base64 is a string"),
+    )
+    .expect("converted SVG is base64");
+    assert_ne!(page1, default_bytes, "page 1 must differ from page 0");
+    let page0_text = std::str::from_utf8(&default_bytes).expect("SVG is UTF-8");
+    let page1_text = std::str::from_utf8(&page1).expect("SVG is UTF-8");
+    assert!(page0_text.contains("#FF0000"), "{page0_text}");
+    assert!(!page0_text.contains("#0000FF"), "{page0_text}");
+    assert!(page1_text.contains("#0000FF"), "{page1_text}");
+    assert!(!page1_text.contains("#FF0000"), "{page1_text}");
+
+    // PDF -> PNG page selection composes the raster lane.
+    let page0_png = tool_call_result(
+        "claricle_convert",
+        json!({ "bytes_base64": encoded, "from": "pdf", "to": "png", "page": 0 }),
+    );
+    let page1_png = tool_call_result(
+        "claricle_convert",
+        json!({ "bytes_base64": encoded, "from": "pdf", "to": "png", "page": 1 }),
+    );
+    for result in [&page0_png, &page1_png] {
+        assert_eq!(result["isError"], false);
+        let bytes = base64::decode(
+            result["structuredContent"]["bytes_base64"]
+                .as_str()
+                .expect("bytes_base64 is a string"),
+        )
+        .expect("converted PNG is base64");
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"), "not PNG bytes");
+    }
+    assert_ne!(
+        page0_png["structuredContent"]["bytes_base64"],
+        page1_png["structuredContent"]["bytes_base64"]
+    );
+
+    // Out-of-range page: loud projection error, no output bytes.
+    let result = tool_call_result(
+        "claricle_convert",
+        json!({ "bytes_base64": encoded, "from": "pdf", "to": "svg", "page": 2 }),
+    );
+    let error = tool_error(&result);
+    assert_eq!(error["kind"], "projection");
+    assert_eq!(error["class"], "ProjectionError");
+    assert!(error.get("bytes_base64").is_none());
+    let entries = error["loss"]["entries"]
+        .as_array()
+        .expect("loss entries is an array");
+    assert_eq!(entries.len(), 1, "{error}");
+    assert_eq!(entries[0]["code"], "page-out-of-range");
+    let detail = entries[0]["detail"].as_str().expect("detail is a string");
+    assert!(detail.contains("page 2"), "{detail}");
+    assert!(detail.contains("2 page(s)"), "{detail}");
+
+    // Non-PDF page 0 is the default conversion; page > 0 is a loud
+    // page-selection-unsupported projection error.
+    let svg_b64 = base64::encode(SIMPLE_SVG.as_bytes());
+    let default_emf = tool_call_result(
+        "claricle_convert",
+        json!({ "bytes_base64": svg_b64, "from": "svg", "to": "emf" }),
+    );
+    let page_zero = tool_call_result(
+        "claricle_convert",
+        json!({ "bytes_base64": svg_b64, "from": "svg", "to": "emf", "page": 0 }),
+    );
+    assert_eq!(
+        page_zero["structuredContent"], default_emf["structuredContent"],
+        "non-PDF page 0 equals the default conversion"
+    );
+    let result = tool_call_result(
+        "claricle_convert",
+        json!({ "bytes_base64": svg_b64, "from": "svg", "to": "emf", "page": 1 }),
+    );
+    let error = tool_error(&result);
+    assert_eq!(error["kind"], "projection");
+    assert_eq!(error["class"], "ProjectionError");
+    let entries = error["loss"]["entries"]
+        .as_array()
+        .expect("loss entries is an array");
+    assert_eq!(entries.len(), 1, "{error}");
+    assert_eq!(entries[0]["code"], "page-selection-unsupported");
+    assert!(
+        entries[0]["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("svg")),
+        "{error}"
+    );
 }
 
 #[test]
@@ -916,6 +1159,26 @@ fn invalid_arguments_and_protocol_errors_are_reported_without_panicking() {
     ))
     .expect("tools/call is a request");
     assert_eq!(response["error"]["code"], -32602);
+
+    // Invalid params: the optional convert `page` must be a non-negative
+    // integer.
+    for bad_page in [json!(-1), json!(1.5), json!("1")] {
+        let response = handle_message(&request(
+            json!(50),
+            "tools/call",
+            json!({
+                "name": "claricle_convert",
+                "arguments": {
+                    "bytes_base64": "AA==",
+                    "from": "pdf",
+                    "to": "svg",
+                    "page": bad_page
+                }
+            }),
+        ))
+        .expect("tools/call is a request");
+        assert_eq!(response["error"]["code"], -32602, "page = {bad_page}");
+    }
 
     // Invalid params: arguments is not an object.
     let response = handle_message(&request(

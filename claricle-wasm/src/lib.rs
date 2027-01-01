@@ -7,13 +7,14 @@
 //! ## JavaScript surface
 //!
 //! ```js
-//! import init, { convert, supports, formats, conform, repair } from "./pkg/claricle_wasm.js";
+//! import init, { convert, convertPage, supports, formats, conform, repair } from "./pkg/claricle_wasm.js";
 //! await init();
 //!
 //! formats();                 // ["svg","emf","cgm","pdf","ps","wmf","png","dib","jpeg","webp","tiff","gif","bmp","avif","jxl","heic","qr"]
 //! supports("svg", "png");    // true
 //! const { bytes, loss } = convert(inputBytes, "svg", "png");
 //! // bytes: Uint8Array; loss: { faithful, entries: [{ code, detail }] }
+//! const page = convertPage(multiPagePdfBytes, "pdf", "svg", 1); // zero-based page index
 //! const report = conform(pdfBytes, "pdf", "pdfa4"); // diagnostics-v1 report
 //! const fixed = repair(svgBytes, "svg");
 //! // fixed: { bytes: Uint8Array, fixes: [{ code, message, details }], changed: boolean }
@@ -21,7 +22,13 @@
 //!
 //! `convert` accepts a `Uint8Array` (or any `ArrayBufferView`-like byte
 //! slice) and returns `{ bytes: Uint8Array, loss: { faithful, entries:
-//! [{ code, detail }] } }`. `formats` returns the hub's format names in
+//! [{ code, detail }] } }`. `convertPage(bytes, from, to, page)` is the
+//! multi-page source selection form of `convert`: `page` is a zero-based page
+//! index (page 0 converts exactly as `convert`), PDF sources select that
+//! page, a non-PDF source with `page > 0` throws a `ProjectionError` with
+//! `page-selection-unsupported`, and a PDF page index past the last page
+//! throws a `ProjectionError` with `page-out-of-range`. `formats` returns
+//! the hub's format names in
 //! canonical order. `supports(from, to)` answers whether the hub converts
 //! that pair. `conform(bytes, format, profile?)` returns the diagnostics-v1
 //! report as a plain JS object (the canonical JSON report parsed).

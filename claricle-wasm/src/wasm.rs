@@ -73,6 +73,30 @@ pub fn convert(bytes: &[u8], from: &str, to: &str) -> Result<JsValue, JsValue> {
         .and_then(convert_output_to_js)
 }
 
+/// Converts the selected page of a multi-page source (`page` is a zero-based
+/// page index) from format `from` to format `to`.
+///
+/// Returns `{ bytes: Uint8Array, loss: { faithful: boolean, entries: [{ code,
+/// detail }] } }`, the same shape as `convert`. `page = 0` converts exactly
+/// as `convert`; a PDF source selects the page at `page` and composes the
+/// same target lanes. A non-PDF source with `page > 0` throws a JS `Error`
+/// (`err.kind = "projection"`, `err.name = "ProjectionError"`) whose
+/// `err.loss` carries the `page-selection-unsupported` entry; a PDF page
+/// index past the last page throws the same `ProjectionError` with the
+/// `page-out-of-range` entry and no output bytes.
+///
+/// # Errors
+///
+/// Throws a JS `Error` for an unknown format name, an unsupported pair, a
+/// decode failure, a projection failure (including page selection errors) or
+/// a serializer failure.
+#[wasm_bindgen(js_name = convertPage)]
+pub fn convert_page(bytes: &[u8], from: &str, to: &str, page: usize) -> Result<JsValue, JsValue> {
+    api::convert_page(bytes, from, to, page)
+        .map_err(error_to_js)
+        .and_then(convert_output_to_js)
+}
+
 /// Whether the hub converts format `from` to format `to`.
 ///
 /// Throws a JS `Error` when either format name is unknown (`err.kind` =

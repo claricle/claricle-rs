@@ -20,7 +20,13 @@
 //!
 //! [`convert`] takes the bytes, the source [`Format`], and the target
 //! [`Format`], and answers the converted bytes plus a
-//! [`LossReport`] (faithful or loud).
+//! [`LossReport`] (faithful or loud). [`convert_page`] is the additive
+//! multi-page source selection entry point: it takes the same arguments plus
+//! a zero-based page index, selecting a page from a PDF source (page 0
+//! converts exactly as [`convert`] does); a non-PDF source answers page 0
+//! through [`convert`] and a loud `page-selection-unsupported` projection
+//! loss for any other page, and an out-of-range PDF page answers a loud
+//! `page-out-of-range` projection loss.
 //!
 //! [`conform`] takes the bytes, the source [`Format`], and an optional
 //! profile, and runs the format's Rust conformance lens
@@ -71,7 +77,8 @@
 //! * **Vector (`Svg`, `Emf`, `Cgm`, `Pdf`, `Ps`, `Wmf`)** — every ordered pair
 //!   composes `source -> Drawing -> target`: SVG through the `eikogram-svg`
 //!   projection, EMF through `eikogram-emf` 0.1.1, CGM through
-//!   `eikogram-cgm` 0.1.2, PDF through `eikogram-pdf` 0.1.2 (first page),
+//!   `eikogram-cgm` 0.1.2, PDF through `eikogram-pdf` 0.1.2 (first page by
+//!   default; [`convert_page`] selects any page),
 //!   and PostScript (PS and EPS source) through `eikogram-ps` 0.1.6
 //!   (first page). WMF is a source-only vector format: standard and
 //!   placeable WMF metafiles are played into the drawing model through
@@ -177,6 +184,10 @@
 //!   `wmf-pen-style-unsupported`, and the rest of the stable WMF loss-code
 //!   table) while still returning the drawing; a whole-projection playback
 //!   failure refuses with `wmf-playback`;
+//! * [`convert_page`] page selection — a PDF page index past the document's
+//!   last page answers `page-out-of-range`, and a non-PDF source with
+//!   `page > 0` answers `page-selection-unsupported` (both
+//!   [`Error::Projection`], with no output);
 //! * every vector -> raster pair — content the rasterizer does not model
 //!   (text runs, embedded images, pattern and hatch fills, `clip-from-path`)
 //!   answers the rasterizer's loss code (`text`, `image`, `pattern-fill`,
@@ -471,6 +482,89 @@ pub fn convert(bytes: &[u8], from: Format, to: Format) -> Result<(Vec<u8>, LossR
         return matrix_convert(bytes, from, to);
     }
     Err(Error::Unsupported { from, to })
+}
+
+/// Converts the selected page of a multi-page source from `from` to `to`
+/// through the super-models.
+///
+/// `page` is a zero-based page index. Only PDF sources have selectable
+/// pages:
+///
+/// * `page == 0` delegates to [`convert`] for every source format, so the
+///   result is byte-identical to the default first-page conversion.
+/// * A PDF source selects `page` from the document's page tree, projects
+///   that page through `eikogram_pdf::page_to_drawing`, and composes the
+///   same target lanes [`convert`] uses: the drawing -> drawing/surface
+///   lanes (vector and raster targets) and the QR matrix lane. The selected
+///   page projection is faithful-or-loud exactly like [`convert`]'s PDF
+///   source: a lossy page answers [`Error::Projection`] with the page's
+///   loss report.
+/// * A non-PDF source with `page > 0` answers a loud
+///   [`Error::Projection`] carrying the `page-selection-unsupported` loss
+///   entry (and no output).
+///
+/// # Errors
+///
+/// Returns [`Error::Unsupported`] for a pair the hub does not implement,
+/// [`Error::Decode`] when the source bytes are not valid input for the
+/// source format (a PDF parse failure, including an encrypted document
+/// without a password), [`Error::Projection`] with the `page-out-of-range`
+/// loss entry when a PDF source has no page at `page`, with the
+/// `page-selection-unsupported` loss entry when `page > 0` selects a page
+/// of a non-PDF source, or with a projection failure's loss report, and
+/// [`Error::Serialize`] when the target serializer refuses the drawing.
+pub fn convert_page(
+    bytes: &[u8],
+    from: Format,
+    to: Format,
+    page: usize,
+) -> Result<(Vec<u8>, LossReport), Error> {
+    if page == 0 {
+        return convert(bytes, from, to);
+    }
+    if from == to || !to.has_writer() {
+        return Err(Error::Unsupported { from, to });
+    }
+    if from != Format::Pdf {
+        return Err(Error::Projection {
+            loss: LossReport::loss(
+                "page-selection-unsupported",
+                format!("page selection is only supported for pdf sources, not {from}"),
+            ),
+        });
+    }
+    let document = parse_pdf(bytes)?;
+    let pages = document.pages();
+    let count = pages.len();
+    let Some(selected) = pages.get(page) else {
+        return Err(Error::Projection {
+            loss: LossReport::loss(
+                "page-out-of-range",
+                format!("page {page} is out of range: the PDF document has {count} page(s)"),
+            ),
+        });
+    };
+    let projected =
+        eikogram_pdf::page_to_drawing(selected).map_err(|loss| Error::Projection { loss })?;
+    if !projected.loss.is_faithful() {
+        return Err(Error::Projection {
+            loss: projected.loss,
+        });
+    }
+    let drawing = projected.drawing;
+    let mut loss = LossReport::faithful();
+    let (output, target_loss) = if to.has_surface_projection() {
+        vector_to_raster(&drawing, to)?
+    } else if to.has_matrix_projection() {
+        let matrix = QrMatrix::from_drawing(&drawing).map_err(|loss| Error::Projection { loss })?;
+        matrix_to(&matrix, to)?
+    } else if to.has_drawing_projection() {
+        drawing_to(&drawing, to)?
+    } else {
+        return Err(Error::Unsupported { from, to });
+    };
+    loss.merge(target_loss);
+    Ok((output, loss))
 }
 
 /// Whether [`convert`] implements the `from -> to` pair.
@@ -806,10 +900,7 @@ fn drawing_from(bytes: &[u8], format: Format, loss: &mut LossReport) -> Result<D
                 .map_err(|loss| Error::Projection { loss })
         }
         Format::Pdf => {
-            let document = eikogram_pdf::parse(bytes).map_err(|error| Error::Decode {
-                format,
-                detail: error.to_string(),
-            })?;
+            let document = parse_pdf(bytes)?;
             document
                 .to_drawing()
                 .map_err(|loss| Error::Projection { loss })
@@ -865,6 +956,16 @@ fn drawing_from(bytes: &[u8], format: Format, loss: &mut LossReport) -> Result<D
             to: format,
         }),
     }
+}
+
+/// Parses a PDF document, mapping every `eikogram-pdf` parse failure
+/// (lex, syntax, malformed, encryption, unsupported version, ...) to a
+/// [`Error::Decode`] for [`Format::Pdf`].
+fn parse_pdf(bytes: &[u8]) -> Result<eikogram_pdf::Document, Error> {
+    eikogram_pdf::parse(bytes).map_err(|error| Error::Decode {
+        format: Format::Pdf,
+        detail: error.to_string(),
+    })
 }
 
 /// Parses a CGM metafile in either the binary encoding (ISO/IEC 8632-3) or

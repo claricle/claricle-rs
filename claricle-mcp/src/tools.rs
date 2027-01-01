@@ -2,8 +2,9 @@
 //! validation, hub calls and structured error mapping.
 //!
 //! Every tool is a thin, typed wrapper around the hub crate's public API
-//! ([`claricle::supports`], [`claricle::convert`], [`claricle::conform`] and
-//! [`claricle::Format`]). The tools never touch the transport: [`call_tool`]
+//! ([`claricle::supports`], [`claricle::convert`], [`claricle::convert_page`],
+//! [`claricle::conform`] and [`claricle::Format`]). The tools never touch the
+//! transport: [`call_tool`]
 //! takes the JSON `arguments` object of a `tools/call` request and returns
 //! the JSON result body (or a [`CallError`] the server maps to either a
 //! JSON-RPC invalid-params error or an `isError` tool result).
@@ -150,7 +151,10 @@ pub fn definitions() -> Vec<Tool> {
             description: "Convert bytes from one claricle format to another through the hub's \
                           super-models (Eikogram Drawing, Eikopixel Surface, Eikomatrix Symbol). \
                           Returns the converted bytes as standard base64 and the loss report \
-                          (faithful, or loud with loss entries).",
+                          (faithful, or loud with loss entries). An optional zero-based `page` \
+                          selects a page from a multi-page PDF source (default 0, the same \
+                          conversion as omitting `page`); page selection on a non-PDF source or \
+                          a page past the PDF's last page answers a projection error.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -165,6 +169,11 @@ pub fn definitions() -> Vec<Tool> {
                     "to": {
                         "type": "string",
                         "description": "Target format name: svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, webp, tiff, gif, bmp, avif, jxl, heic or qr (case-insensitive)."
+                    },
+                    "page": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "description": "Optional zero-based page index for a multi-page PDF source (default 0). Page 0 converts exactly as omitting page; a non-zero page on a non-PDF source or an index past the PDF's last page answers a projection error (loss code page-selection-unsupported or page-out-of-range)."
                     }
                 },
                 "required": ["bytes_base64", "from", "to"],
@@ -446,11 +455,12 @@ pub fn call_tool(name: &str, arguments: &Value) -> Result<Value, CallError> {
             Ok(json!({ "supported": claricle::supports(from, to) }))
         }
         "claricle_convert" => {
-            check_arguments(arguments, &["bytes_base64", "from", "to"])?;
+            check_arguments(arguments, &["bytes_base64", "from", "to", "page"])?;
             let bytes = decode_bytes_argument(arguments)?;
             let from = parse_format(required_string(arguments, "from")?)?;
             let to = parse_format(required_string(arguments, "to")?)?;
-            let (converted, loss) = claricle::convert(&bytes, from, to)?;
+            let page = optional_page(arguments, "page")?;
+            let (converted, loss) = claricle::convert_page(&bytes, from, to, page)?;
             Ok(json!({
                 "bytes_base64": crate::base64::encode(&converted),
                 "loss": LossView::from_report(&loss),
@@ -569,6 +579,23 @@ fn decode_bytes_argument(arguments: &Map<String, Value>) -> Result<Vec<u8>, Call
             detail: error.to_string(),
         })
     })
+}
+
+/// Reads the optional `page` page-index argument: a zero-based non-negative
+/// JSON integer, defaulting to 0 when omitted or null.
+fn optional_page(arguments: &Map<String, Value>, key: &str) -> Result<usize, CallError> {
+    match arguments.get(key) {
+        None | Some(Value::Null) => Ok(0),
+        Some(Value::Number(number)) => number
+            .as_u64()
+            .and_then(|value| usize::try_from(value).ok())
+            .ok_or_else(|| {
+                CallError::InvalidParams(format!("argument `{key}` must be a non-negative integer"))
+            }),
+        Some(_) => Err(CallError::InvalidParams(format!(
+            "argument `{key}` must be a non-negative integer"
+        ))),
+    }
 }
 
 #[cfg(test)]
@@ -777,6 +804,56 @@ mod tests {
                 "argument `profile` must be a string".into()
             ))
         );
+    }
+
+    #[test]
+    fn convert_schema_documents_the_optional_page_argument() {
+        let convert = definitions()
+            .into_iter()
+            .find(|tool| tool.name == "claricle_convert")
+            .expect("claricle_convert is defined");
+        assert_eq!(
+            convert.input_schema["properties"]["page"]["type"],
+            "integer"
+        );
+        assert_eq!(convert.input_schema["properties"]["page"]["minimum"], 0);
+        assert_eq!(
+            convert.input_schema["required"],
+            json!(["bytes_base64", "from", "to"])
+        );
+        assert!(convert.description.contains("`page`"));
+        assert!(convert.input_schema["properties"]["page"]["description"]
+            .as_str()
+            .is_some_and(|description| description.contains("zero-based")));
+    }
+
+    #[test]
+    fn page_argument_must_be_a_non_negative_integer() {
+        for bad in [
+            json!(-1),
+            json!(-20),
+            json!(1.5),
+            json!("1"),
+            json!(true),
+            json!([1]),
+            json!({"index": 1}),
+        ] {
+            let error = call_tool(
+                "claricle_convert",
+                &json!({
+                    "bytes_base64": "AA==",
+                    "from": "pdf",
+                    "to": "svg",
+                    "page": bad
+                }),
+            )
+            .expect_err("a non-integer page is rejected");
+            assert_eq!(
+                error,
+                CallError::InvalidParams("argument `page` must be a non-negative integer".into()),
+                "page = {bad}"
+            );
+        }
     }
 
     #[test]

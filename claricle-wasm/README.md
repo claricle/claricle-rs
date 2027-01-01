@@ -27,10 +27,10 @@ works with `require` and with ES module `import` (no `init()` step):
 
 ```js
 // CommonJS
-const { convert, supports, formats, conform, repair } = require("claricle-wasm");
+const { convert, convertPage, supports, formats, conform, repair } = require("claricle-wasm");
 
 // ES modules (Node resolves the CommonJS entry and exposes its named exports)
-import { convert, supports, formats, conform, repair } from "claricle-wasm";
+import { convert, convertPage, supports, formats, conform, repair } from "claricle-wasm";
 ```
 
 ```js
@@ -43,6 +43,10 @@ const { bytes, loss } = convert(inputBytes, "svg", "png");
 // bytes: Uint8Array
 // loss:  { faithful: boolean, entries: [{ code, detail }] }
 
+const second = convertPage(multiPagePdfBytes, "pdf", "svg", 1);
+// second.bytes: Uint8Array (the second page of the PDF)
+// second.loss:  { faithful: boolean, entries: [{ code, detail }] }
+
 const report = conform(pdfBytes, "pdf", "pdfa4"); // diagnostics-v1 report object
 const structural = conform(pdfBytes, "pdf");      // lens's default profile
 
@@ -52,7 +56,8 @@ const fixed = repair(svgBytes, "svg");
 // fixed.changed: boolean
 ```
 
-`convert`, `supports`, `conform`, `repair` and `formats` take and return
+`convert`, `convertPage`, `supports`, `conform`, `repair` and `formats` take
+and return
 JavaScript values directly: byte inputs are `Uint8Array`s (a Node `Buffer`
 works too) and converted/repaired bytes are returned as a `Uint8Array` — the
 wasm API does **not** use base64 (base64 is the `claricle-mcp` server's JSON
@@ -77,7 +82,7 @@ claricle-wasm/scripts/build-npm.sh --target bundler
 JS module — serve it with `application/wasm`):
 
 ```js
-import init, { convert, supports, formats, conform, repair } from "./pkg-web/claricle_wasm.js";
+import init, { convert, convertPage, supports, formats, conform, repair } from "./pkg-web/claricle_wasm.js";
 
 await init();
 
@@ -90,7 +95,7 @@ const { bytes, loss } = convert(inputBytes, "svg", "png");
 imports, e.g. webpack 5; no explicit `init()` call):
 
 ```js
-import { convert, supports, formats, conform, repair } from "./pkg-bundler/claricle_wasm.js";
+import { convert, convertPage, supports, formats, conform, repair } from "./pkg-bundler/claricle_wasm.js";
 ```
 
 Both browser targets produce the same JavaScript API as the Node.js build.
@@ -113,7 +118,16 @@ The `web` output is plain ES modules (`claricle_wasm.js` + `claricle_wasm_bg.was
   (`ps` also reads EPS source; `wmf` is a source-only vector format). Every
   supported pair either returns bytes with
   a loss report or throws a loud `ProjectionError` carrying the loss report;
-  same-format pairs throw `UnsupportedConversion`.
+  same-format pairs throw `UnsupportedConversion`. PDF sources convert their
+  first page by default (use `convertPage` to select another page).
+* `convertPage(bytes, from, to, page)` — converts the selected page of a
+  multi-page source, where `page` is a zero-based page index. `page = 0`
+  returns the same result as `convert`; PDF sources select that page from the
+  document's page tree and compose the same target lanes (vector, raster and
+  QR). A non-PDF source with `page > 0` throws `ProjectionError` with the
+  `page-selection-unsupported` loss entry; a PDF page index past the last
+  page throws `ProjectionError` with the `page-out-of-range` loss entry and
+  produces no output bytes (invalid PDF bytes still throw `DecodeError`).
 * `conform(bytes, format, profile?)` — runs the format's Rust conformance
   lens and returns the diagnostics-v1 report as a plain JS object (the
   canonical diagnostics-v1 JSON, parsed):
@@ -195,6 +209,7 @@ Common loss codes, by lane:
 | lane | loss codes |
 | ---- | ---------- |
 | vector (`svg`, `emf`, `cgm`, `pdf`, `ps`) | `run-device-paint`, `cgm-lower-draw-field`, `cgm-lower-line-style`, `shape-approximated`, `paint-split`, `empty-paint`, `operator-unsupported`, `color-space-cmyk`, `fill-rule`, `page-multiple` |
+| page selection (`convertPage`) | `page-out-of-range`, `page-selection-unsupported` |
 | wmf source | `wmf-record-malformed`, `wmf-record-unsupported`, `wmf-escape-unsupported`, `wmf-version-unsupported`, `wmf-dib-version-unsupported`, `wmf-placeable-checksum-mismatch`, `wmf-map-mode-unsupported`, `wmf-scale-extent-invalid`, `wmf-object-invalid`, `wmf-object-table-full`, `wmf-stock-object-unknown`, `wmf-restore-dc-invalid`, `wmf-clip-exclude-unsupported`, `wmf-region-invert-unsupported`, `wmf-region-frame-unsupported`, `wmf-flood-fill-unsupported`, `wmf-raster-op-unsupported`, `wmf-bitmap-source-absent`, `wmf-bitmap-crop-unsupported`, `wmf-dib-unsupported`, `wmf-palette-missing`, `wmf-palette-not-selected`, `wmf-poly-invalid`, `wmf-text-glyph-index`, `wmf-text-charset-unsupported`, `wmf-text-spacing-ignored`, `wmf-text-options-unsupported`, `wmf-pen-style-unsupported`, `wmf-brush-style-unsupported`, `wmf-rop2-unsupported`, `wmf-poly-fill-mode-unsupported`, `wmf-layout-unsupported`, `wmf-playback` (`Error::Projection` on a whole-projection playback failure) |
 | matrix (`qr`) | `empty-matrix` |
 | vector -> raster (`svg`/`emf`/`cgm`/`pdf`/`ps`/`wmf` -> `png`/`dib`/`jpeg`/`webp`/`tiff`/`gif`/`bmp`/`avif`/`jxl`/`heic`) | `text`, `image`, `pattern-fill`, `hatch-fill`, `clip-from-path` |
@@ -273,18 +288,19 @@ fetches it asynchronously in `init()`.
 ## Crate layout
 
 * `src/api.rs` — the pure-Rust hub surface (`formats`, `supports`,
-  `convert`, `conform`, `repair`, `LossView`, `WasmError`), unit-tested
-  natively.
-* `src/wasm.rs` — the wasm-bindgen exports (`convert`, `supports`,
-  `formats`, `conform`, `repair`), mapping `api` results onto JS values and
-  errors.
+  `convert`, `convert_page`, `conform`, `repair`, `LossView`, `WasmError`),
+  unit-tested natively.
+* `src/wasm.rs` — the wasm-bindgen exports (`convert`, `convertPage`,
+  `supports`, `formats`, `conform`, `repair`), mapping `api` results onto JS
+  values and errors.
 * `package.json` — the npm package manifest (version 0.1.0, matching the
   crate; BSD-2-Clause).
 * `scripts/build-npm.sh` — the reproducible package builder (cargo build ->
   wasm-bindgen -> optional wasm-opt -> copy `package.json`/`README.md`/`LICENSE`).
 * `js/smoke.mjs` — the Node smoke test of the built package: formats,
   supports, the raster and tracing lanes, PNG <-> DIB, SVG -> EMF, PDF/PS/EPS,
-  WMF and CGM sources, the QR lane, conformance (PDF/CGM/PostScript/SVG/PNG/EMF), loss reports, the error
+  WMF and CGM sources, multi-page PDF `convertPage` selection, the QR lane,
+  conformance (PDF/CGM/PostScript/SVG/PNG/EMF), loss reports, the error
   mapping and every pair of the 17x17 conversion matrix.
 
 The crate is `crate-type = ["cdylib", "rlib"]` so the same source builds for
