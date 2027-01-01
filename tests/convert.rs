@@ -5,7 +5,7 @@
 //! through `eikogram::tracing`, the QR lane through the `eikomatrix`
 //! matrix-symbol super-model, and the clear unsupported-pair errors.
 
-use claricle::{convert, supports, Error, Format, LossReport};
+use claricle::{convert, convert_page, supports, Error, Format, LossReport};
 use eikomatrix_qr::{encode, from_surface, PngOptions, QrMatrix};
 use eikopixel_01::ToSurface;
 
@@ -282,6 +282,553 @@ fn emf_to_svg_round_trips_through_the_hub() {
     let svg = String::from_utf8(svg).expect("SVG output is UTF-8");
     assert!(svg.starts_with("<?xml"), "{svg}");
     assert!(svg.contains("<svg"), "{svg}");
+}
+
+// ---------------------------------------------------------------------------
+// Multi-page PDF source selection (convert_page).
+// ---------------------------------------------------------------------------
+
+/// Builds a PDF through the eikogram-pdf document model and writer with one
+/// 100x100 page per content stream, each page's content stream its own
+/// indirect object.
+fn pdf_with_contents(contents: &[&[u8]]) -> Vec<u8> {
+    use eikogram_pdf::model::{Document, Object, Value};
+
+    let page_count = i64::try_from(contents.len()).expect("page count fits");
+    let mut document = Document {
+        version: Some("1.7".to_string()),
+        ..Document::default()
+    };
+    document.insert(Object::indirect(
+        Value::Dictionary(vec![
+            (Value::name(b"Type"), Value::name(b"Catalog")),
+            (Value::name(b"Pages"), Value::Reference { oid: 2, gen: 0 }),
+        ]),
+        1,
+        0,
+    ));
+    let kids = (0..page_count)
+        .map(|index| Value::Reference {
+            oid: 3 + index,
+            gen: 0,
+        })
+        .collect();
+    document.insert(Object::indirect(
+        Value::Dictionary(vec![
+            (Value::name(b"Type"), Value::name(b"Pages")),
+            (Value::name(b"Kids"), Value::Array(kids)),
+            (Value::name(b"Count"), Value::Integer(page_count)),
+        ]),
+        2,
+        0,
+    ));
+    for (index, content) in contents.iter().enumerate() {
+        let page_oid = 3 + index as i64;
+        let stream_oid = 3 + page_count + index as i64;
+        document.insert(Object::indirect(
+            Value::Dictionary(vec![
+                (Value::name(b"Type"), Value::name(b"Page")),
+                (Value::name(b"Parent"), Value::Reference { oid: 2, gen: 0 }),
+                (
+                    Value::name(b"MediaBox"),
+                    Value::Array(vec![
+                        Value::Integer(0),
+                        Value::Integer(0),
+                        Value::Integer(100),
+                        Value::Integer(100),
+                    ]),
+                ),
+                (Value::name(b"Resources"), Value::Dictionary(vec![])),
+                (
+                    Value::name(b"Contents"),
+                    Value::Reference {
+                        oid: stream_oid,
+                        gen: 0,
+                    },
+                ),
+            ]),
+            page_oid,
+            0,
+        ));
+        document.insert(Object::indirect(
+            Value::Stream {
+                dict: vec![],
+                bytes: content.to_vec(),
+            },
+            stream_oid,
+            0,
+        ));
+    }
+    document.trailer = Some(Value::Dictionary(vec![(
+        Value::name(b"Root"),
+        Value::Reference { oid: 1, gen: 0 },
+    )]));
+    eikogram_pdf::writer::write(&document).expect("the PDF fixture writes")
+}
+
+/// A two-page PDF: page 0 draws a red 30x30 rectangle at the lower left of a
+/// 100x100 page, page 1 draws a blue 30x30 rectangle at the upper right.
+fn two_page_pdf() -> Vec<u8> {
+    pdf_with_contents(&[
+        b"1 0 0 rg\n10 10 m 40 10 l 40 40 l 10 40 l h f\n",
+        b"0 0 1 rg\n60 60 m 90 60 l 90 90 l 60 90 l h f\n",
+    ])
+}
+
+/// The same two-page fixture hand-written with a classic xref table (the
+/// shape the wasm smoke test's JavaScript fixture builder emits).
+fn classic_two_page_pdf() -> Vec<u8> {
+    let page0 = "1 0 0 rg\n10 10 m 40 10 l 40 40 l 10 40 l h f\n";
+    let page1 = "0 0 1 rg\n60 60 m 90 60 l 90 90 l 60 90 l h f\n";
+    let bodies = [
+        "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
+        "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>".to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> /Contents 5 0 R >>"
+            .to_string(),
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> /Contents 6 0 R >>"
+            .to_string(),
+        format!("<< /Length {} >>\nstream\n{page0}\nendstream", page0.len()),
+        format!("<< /Length {} >>\nstream\n{page1}\nendstream", page1.len()),
+    ];
+    let mut text = String::from("%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    for (index, body) in bodies.iter().enumerate() {
+        offsets.push(text.len());
+        text.push_str(&format!("{} 0 obj\n{}\nendobj\n", index + 1, body));
+    }
+    let xref_offset = text.len();
+    text.push_str("xref\n0 7\n0000000000 65535 f \n");
+    for offset in offsets {
+        text.push_str(&format!("{offset:010} 00000 n \n"));
+    }
+    text.push_str(&format!(
+        "trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n"
+    ));
+    text.into_bytes()
+}
+
+#[test]
+fn classic_xref_two_page_pdf_selects_the_same_pages() {
+    let classic = classic_two_page_pdf();
+    let writer = two_page_pdf();
+    assert_eq!(eikogram_pdf::parse(&classic).unwrap().pages().len(), 2);
+    for page in [0usize, 1] {
+        let selected = convert_page(&classic, Format::Pdf, Format::Svg, page)
+            .unwrap_or_else(|error| panic!("classic pdf page {page}: {error}"));
+        assert_eq!(
+            selected,
+            convert_page(&writer, Format::Pdf, Format::Svg, page).unwrap()
+        );
+    }
+    let error = convert_page(&classic, Format::Pdf, Format::Svg, 2).expect_err("page 2");
+    loud_loss(error, "page-out-of-range");
+}
+
+#[test]
+fn pdf_page_zero_equals_convert_and_page_one_differs() {
+    let pdf = two_page_pdf();
+    assert_eq!(eikogram_pdf::parse(&pdf).unwrap().pages().len(), 2);
+
+    let (default_svg, default_loss) =
+        convert(&pdf, Format::Pdf, Format::Svg).expect("PDF -> SVG converts");
+    assert!(default_loss.is_faithful(), "{default_loss}");
+    let (page0, loss0) = convert_page(&pdf, Format::Pdf, Format::Svg, 0).expect("page 0 converts");
+    assert_eq!(
+        (page0.as_slice(), &loss0),
+        (default_svg.as_slice(), &default_loss)
+    );
+
+    let (page1, loss1) = convert_page(&pdf, Format::Pdf, Format::Svg, 1).expect("page 1 converts");
+    assert!(loss1.is_faithful(), "{loss1}");
+    assert_ne!(page1, page0, "page 1 must render different content");
+
+    let text0 = std::str::from_utf8(&page0).expect("SVG is UTF-8");
+    let text1 = std::str::from_utf8(&page1).expect("SVG is UTF-8");
+    assert!(text0.contains("#FF0000"), "{text0}");
+    assert!(!text0.contains("#0000FF"), "{text0}");
+    assert!(text1.contains("#0000FF"), "{text1}");
+    assert!(!text1.contains("#FF0000"), "{text1}");
+
+    // Determinism: repeated page selection re-emits the same bytes.
+    assert_eq!(
+        convert_page(&pdf, Format::Pdf, Format::Svg, 1).unwrap(),
+        (page1, loss1)
+    );
+    assert_eq!(
+        convert_page(&pdf, Format::Pdf, Format::Svg, 0).unwrap(),
+        (page0, loss0)
+    );
+}
+
+#[test]
+fn pdf_page_selection_composes_every_vector_and_raster_target_lane() {
+    let pdf = two_page_pdf();
+    for target in [
+        Format::Svg,
+        Format::Emf,
+        Format::Cgm,
+        Format::Ps,
+        Format::Png,
+        Format::Dib,
+        Format::Jpeg,
+        Format::Webp,
+        Format::Tiff,
+        Format::Gif,
+        Format::Bmp,
+        Format::Avif,
+        Format::Jxl,
+        Format::Heic,
+    ] {
+        let (default_bytes, default_loss) = convert(&pdf, Format::Pdf, target)
+            .unwrap_or_else(|error| panic!("pdf -> {target}: {error}"));
+        let (page0, loss0) = convert_page(&pdf, Format::Pdf, target, 0)
+            .unwrap_or_else(|error| panic!("pdf -> {target} page 0: {error}"));
+        assert_eq!(
+            (page0.as_slice(), &loss0),
+            (default_bytes.as_slice(), &default_loss),
+            "pdf -> {target} page 0 equals convert"
+        );
+        let (page1, loss1) = convert_page(&pdf, Format::Pdf, target, 1)
+            .unwrap_or_else(|error| panic!("pdf -> {target} page 1: {error}"));
+        assert_eq!(
+            loss1, default_loss,
+            "pdf -> {target}: page 1 carries the same loss report as page 0"
+        );
+        if target == Format::Emf {
+            // eikogram-emf 0.1.1 lowers a PathDraw only when it carries a
+            // PathProgram, and PDF-projected paths carry none: the EMF lane
+            // composes (matching convert) but both pages lower to the same
+            // empty metafile.
+            assert_eq!(page1, page0, "pdf -> emf lowers both pages the same way");
+        } else {
+            assert_ne!(
+                page1, page0,
+                "pdf -> {target} page 0 and page 1 must differ"
+            );
+        }
+    }
+
+    // The raster lane selects the page's drawing: page 0 rasterizes the red
+    // lower-left rectangle, page 1 the blue upper-right rectangle.
+    let (png0, loss0) = convert_page(&pdf, Format::Pdf, Format::Png, 0).expect("PDF page 0 -> PNG");
+    let (png1, loss1) = convert_page(&pdf, Format::Pdf, Format::Png, 1).expect("PDF page 1 -> PNG");
+    assert!(loss0.is_faithful(), "{loss0}");
+    assert!(loss1.is_faithful(), "{loss1}");
+    let surface0 = surface_of_png(&png0);
+    let surface1 = surface_of_png(&png1);
+    assert_eq!((surface0.width, surface0.height), (100, 100));
+    assert_eq!((surface1.width, surface1.height), (100, 100));
+    // PDF y-up (10..40) maps onto y-down 60..90; the page 1 rectangle
+    // (60..90 y-up) maps onto 10..40.
+    assert_eq!(rgba_pixel(&surface0, 20, 75), [255, 0, 0, 255]);
+    assert_eq!(rgba_pixel(&surface0, 75, 25), [0, 0, 0, 0]);
+    assert_eq!(rgba_pixel(&surface1, 75, 25), [0, 0, 255, 255]);
+    assert_eq!(rgba_pixel(&surface1, 20, 75), [0, 0, 0, 0]);
+}
+
+#[test]
+fn pdf_page_selection_rejects_out_of_range_pages_loudly() {
+    let pdf = two_page_pdf();
+    for page in [2usize, 3, 100, usize::MAX] {
+        let error = convert_page(&pdf, Format::Pdf, Format::Svg, page)
+            .expect_err("a page past the PDF's last page fails");
+        let loss = loud_loss(error, "page-out-of-range");
+        let entry = loss
+            .entries()
+            .iter()
+            .find(|entry| entry.code == "page-out-of-range")
+            .expect("the page-out-of-range entry is present");
+        assert!(
+            entry.detail.contains(&format!("page {page}")),
+            "detail names the requested page: {}",
+            entry.detail
+        );
+        assert!(
+            entry.detail.contains("2 page(s)"),
+            "detail names the page count: {}",
+            entry.detail
+        );
+        assert_eq!(loss.entries().len(), 1, "{loss}");
+    }
+}
+
+#[test]
+fn non_pdf_page_selection_delegates_page_zero_and_refuses_other_pages() {
+    // Page 0 delegates to `convert` for every non-PDF source.
+    for (from, bytes, to) in [
+        (Format::Svg, SIMPLE_SVG.as_bytes().to_vec(), Format::Png),
+        (Format::Cgm, cgm_fill_fixture(), Format::Svg),
+        (Format::Ps, SIMPLE_PS.as_bytes().to_vec(), Format::Png),
+        (Format::Wmf, wmf_rect_fixture(), Format::Svg),
+        (Format::Png, tiny_png(), Format::Dib),
+        (Format::Qr, qr_fixture().1, Format::Svg),
+    ] {
+        let selected = convert_page(&bytes, from, to, 0)
+            .unwrap_or_else(|error| panic!("{from} -> {to} page 0: {error}"));
+        let default = convert(&bytes, from, to)
+            .unwrap_or_else(|error| panic!("{from} -> {to} default: {error}"));
+        assert_eq!(selected, default, "{from} -> {to} page 0 equals convert");
+    }
+
+    // Non-zero pages on non-PDF sources answer a loud deterministic error.
+    for (from, bytes, to) in [
+        (Format::Svg, SIMPLE_SVG.as_bytes().to_vec(), Format::Emf),
+        (Format::Cgm, cgm_fill_fixture(), Format::Svg),
+        (Format::Ps, SIMPLE_PS.as_bytes().to_vec(), Format::Png),
+        (Format::Wmf, wmf_rect_fixture(), Format::Svg),
+        (Format::Png, tiny_png(), Format::Dib),
+        (Format::Qr, qr_fixture().1, Format::Svg),
+    ] {
+        let error = convert_page(&bytes, from, to, 1)
+            .expect_err("a non-zero page on a non-PDF source is loud");
+        let loss = loud_loss(error, "page-selection-unsupported");
+        let entry = loss
+            .entries()
+            .iter()
+            .find(|entry| entry.code == "page-selection-unsupported")
+            .expect("the page-selection-unsupported entry is present");
+        assert!(
+            entry.detail.contains(from.name()),
+            "detail names the source format: {}",
+            entry.detail
+        );
+        assert_eq!(loss.entries().len(), 1, "{loss}");
+        assert_eq!(
+            convert_page(&bytes, from, to, 1),
+            Err(Error::Projection { loss })
+        );
+    }
+}
+
+#[test]
+fn pdf_page_selection_reports_a_lossy_selected_page_like_convert() {
+    // The even-odd fill operator `f*` is recorded as a `fill-rule` loss by
+    // the PDF page projection; convert treats a lossy PDF page as a loud
+    // projection failure, and page selection reports it the same way.
+    let plain = b"1 0 0 rg\n10 10 m 40 10 l 40 40 l 10 40 l h f\n";
+    let lossy = b"0 0 1 rg\n60 60 30 30 re f*\n";
+
+    // A lossy first page: convert is loud, and page 0 delegates to it.
+    let lossy_first = pdf_with_contents(&[lossy, plain]);
+    let default_error = convert(&lossy_first, Format::Pdf, Format::Svg)
+        .expect_err("convert on a lossy first page is loud");
+    let default_loss = loud_loss(default_error, "fill-rule");
+    let error = convert_page(&lossy_first, Format::Pdf, Format::Svg, 0)
+        .expect_err("page 0 delegates to convert");
+    assert_eq!(loud_loss(error, "fill-rule"), default_loss);
+    // The faithful second page still converts.
+    let (svg, report) = convert_page(&lossy_first, Format::Pdf, Format::Svg, 1)
+        .expect("the faithful second page converts");
+    assert!(report.is_faithful(), "{report}");
+    assert!(String::from_utf8(svg)
+        .expect("SVG is UTF-8")
+        .contains("#FF0000"));
+
+    // A lossy page after the first is reported the same way.
+    let lossy_second = pdf_with_contents(&[plain, lossy]);
+    let (svg, report) = convert_page(&lossy_second, Format::Pdf, Format::Svg, 0)
+        .expect("the faithful first page converts");
+    assert!(report.is_faithful(), "{report}");
+    assert!(String::from_utf8(svg)
+        .expect("SVG is UTF-8")
+        .contains("#FF0000"));
+    let error = convert_page(&lossy_second, Format::Pdf, Format::Svg, 1)
+        .expect_err("a lossy selected page is loud");
+    assert_eq!(loud_loss(error, "fill-rule"), default_loss);
+}
+
+#[test]
+fn pdf_page_selection_maps_encrypted_input_to_decode_errors() {
+    let document = eikogram_pdf::parse(&two_page_pdf()).expect("the fixture parses");
+    let encrypted = eikogram_pdf::writer::write_encrypted(
+        &document,
+        &eikogram_pdf::EncryptionOptions {
+            user_password: b"secret".to_vec(),
+            owner_password: b"secret".to_vec(),
+            ..Default::default()
+        },
+    )
+    .expect("the encrypted PDF writes");
+    let default = convert(&encrypted, Format::Pdf, Format::Svg)
+        .expect_err("an encrypted PDF without a password fails to parse");
+    assert!(
+        matches!(
+            default,
+            Error::Decode {
+                format: Format::Pdf,
+                ..
+            }
+        ),
+        "{default:?}"
+    );
+    for page in [0usize, 1] {
+        let error = convert_page(&encrypted, Format::Pdf, Format::Svg, page)
+            .expect_err("an encrypted PDF without a password fails to parse");
+        assert!(
+            matches!(
+                error,
+                Error::Decode {
+                    format: Format::Pdf,
+                    ..
+                }
+            ),
+            "page {page}: {error:?}"
+        );
+    }
+}
+
+#[test]
+fn pdf_page_selection_errors_keep_the_existing_decode_and_unsupported_mappings() {
+    // Invalid PDF bytes stay a decode error, whatever the page index.
+    for page in [0usize, 1] {
+        let error = convert_page(b"not a pdf", Format::Pdf, Format::Svg, page)
+            .expect_err("garbage PDF input fails");
+        assert!(
+            matches!(
+                error,
+                Error::Decode {
+                    format: Format::Pdf,
+                    ..
+                }
+            ),
+            "{error:?}"
+        );
+    }
+    // Same-format and source-only-target pairs stay unsupported.
+    let pdf = two_page_pdf();
+    assert_eq!(
+        convert_page(&pdf, Format::Pdf, Format::Pdf, 1),
+        Err(Error::Unsupported {
+            from: Format::Pdf,
+            to: Format::Pdf
+        })
+    );
+    assert_eq!(
+        convert_page(&pdf, Format::Pdf, Format::Wmf, 1),
+        Err(Error::Unsupported {
+            from: Format::Pdf,
+            to: Format::Wmf
+        })
+    );
+}
+
+#[test]
+fn pdf_page_selection_composes_the_qr_target_lane() {
+    use eikogram_pdf::model::{Document, Object, Value};
+
+    let qr_a = eikomatrix_qr::to_png(
+        &encode("PAGE ZERO").expect("QR page 0 encodes"),
+        &PngOptions::default(),
+    );
+    let qr_b = eikomatrix_qr::to_png(
+        &encode("PAGE ONE").expect("QR page 1 encodes"),
+        &PngOptions::default(),
+    );
+    assert_ne!(qr_a, qr_b);
+
+    // Extract each QR symbol's PDF page content stream and page box, then
+    // combine both pages into one two-page PDF document.
+    let pdf_a = convert(&qr_a, Format::Qr, Format::Pdf)
+        .expect("QR page 0 -> PDF")
+        .0;
+    let pdf_b = convert(&qr_b, Format::Qr, Format::Pdf)
+        .expect("QR page 1 -> PDF")
+        .0;
+    let doc_a = eikogram_pdf::parse(&pdf_a).expect("QR page 0 PDF parses");
+    let doc_b = eikogram_pdf::parse(&pdf_b).expect("QR page 1 PDF parses");
+    let page_a = doc_a.page(0).expect("QR page 0 PDF has a page");
+    let page_b = doc_b.page(0).expect("QR page 1 PDF has a page");
+    let media_a = page_a.media_box().expect("QR page 0 PDF has a MediaBox");
+    let media_b = page_b.media_box().expect("QR page 1 PDF has a MediaBox");
+    let content_a = page_a.content_bytes().expect("QR page 0 content decodes");
+    let content_b = page_b.content_bytes().expect("QR page 1 content decodes");
+    let box_values = |media: [f64; 4]| {
+        Value::Array(
+            media
+                .iter()
+                .map(|value| Value::Real(*value))
+                .collect::<Vec<_>>(),
+        )
+    };
+    let page = |oid: i64, contents: i64, media: [f64; 4]| {
+        Object::indirect(
+            Value::Dictionary(vec![
+                (Value::name(b"Type"), Value::name(b"Page")),
+                (Value::name(b"Parent"), Value::Reference { oid: 2, gen: 0 }),
+                (Value::name(b"MediaBox"), box_values(media)),
+                (Value::name(b"Resources"), Value::Dictionary(vec![])),
+                (
+                    Value::name(b"Contents"),
+                    Value::Reference {
+                        oid: contents,
+                        gen: 0,
+                    },
+                ),
+            ]),
+            oid,
+            0,
+        )
+    };
+    let stream = |oid: i64, bytes: Vec<u8>| {
+        Object::indirect(
+            Value::Stream {
+                dict: vec![],
+                bytes,
+            },
+            oid,
+            0,
+        )
+    };
+    let mut document = Document {
+        version: Some("1.7".to_string()),
+        ..Document::default()
+    };
+    document.insert(Object::indirect(
+        Value::Dictionary(vec![
+            (Value::name(b"Type"), Value::name(b"Catalog")),
+            (Value::name(b"Pages"), Value::Reference { oid: 2, gen: 0 }),
+        ]),
+        1,
+        0,
+    ));
+    document.insert(Object::indirect(
+        Value::Dictionary(vec![
+            (Value::name(b"Type"), Value::name(b"Pages")),
+            (
+                Value::name(b"Kids"),
+                Value::Array(vec![
+                    Value::Reference { oid: 3, gen: 0 },
+                    Value::Reference { oid: 4, gen: 0 },
+                ]),
+            ),
+            (Value::name(b"Count"), Value::Integer(2)),
+        ]),
+        2,
+        0,
+    ));
+    document.insert(page(3, 5, media_a));
+    document.insert(page(4, 6, media_b));
+    document.insert(stream(5, content_a));
+    document.insert(stream(6, content_b));
+    document.trailer = Some(Value::Dictionary(vec![(
+        Value::name(b"Root"),
+        Value::Reference { oid: 1, gen: 0 },
+    )]));
+    let pdf = eikogram_pdf::writer::write(&document).expect("the two-page QR PDF writes");
+
+    // Page 0 matches the default conversion and recovers the first symbol.
+    let default_qr = convert(&pdf, Format::Pdf, Format::Qr).expect("PDF -> QR converts");
+    assert!(default_qr.1.is_faithful(), "{}", default_qr.1);
+    let (page0, loss0) = convert_page(&pdf, Format::Pdf, Format::Qr, 0).expect("page 0 -> QR");
+    assert!(loss0.is_faithful(), "{loss0}");
+    assert_eq!(page0, default_qr.0);
+    assert_eq!(page0, qr_a, "page 0 recovers the first symbol");
+
+    // Page 1 selects the second symbol through the same matrix lane.
+    let (page1, loss1) = convert_page(&pdf, Format::Pdf, Format::Qr, 1).expect("page 1 -> QR");
+    assert!(loss1.is_faithful(), "{loss1}");
+    assert_eq!(page1, qr_b, "page 1 recovers the second symbol");
+    assert_ne!(page0, page1);
 }
 
 // ---------------------------------------------------------------------------

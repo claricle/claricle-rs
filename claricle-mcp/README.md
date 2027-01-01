@@ -14,7 +14,7 @@ the tool surface) and a binary (`claricle-mcp`, the stdio server).
 |------|-----------|--------|
 | `claricle_formats` | none | `{ formats: [{ name, kind, conform_lens }], conversion_matrix: { <from>: { <to>: bool } } }` |
 | `claricle_supports` | `{ from, to }` | `{ supported: bool }` |
-| `claricle_convert` | `{ bytes_base64, from, to }` | `{ bytes_base64, loss: { faithful, entries: [{ code, detail }] } }` |
+| `claricle_convert` | `{ bytes_base64, from, to, page? }` | `{ bytes_base64, loss: { faithful, entries: [{ code, detail }] } }` |
 | `claricle_conform` | `{ bytes_base64, format, profile? }` | diagnostics-v1 report JSON |
 | `claricle_repair` | `{ bytes_base64, format }` | `{ bytes_base64, fixes: [{ code, message, details }], changed: bool }` |
 
@@ -26,6 +26,15 @@ the tool surface) and a binary (`claricle-mcp`, the stdio server).
 * `bytes_base64` is standard base64 (RFC 4648, with or without padding).
   Converted bytes and loss entries have the same shape as `claricle-wasm`'s
   `convert` result.
+* `claricle_convert`'s optional `page` argument is a zero-based page index
+  (default 0; a non-negative integer; any other JSON type or a negative
+  number is an invalid-params error). `page = 0` returns exactly the default
+  conversion; `page > 0` selects that page from a PDF source and composes
+  the same vector, raster and QR target lanes. A non-PDF source with
+  `page > 0` answers a `projection` error whose loss carries the
+  `page-selection-unsupported` entry; a PDF page index past the last page
+  answers a `projection` error with the `page-out-of-range` entry (no output
+  bytes). Invalid PDF bytes still answer a `decode` error.
 * `claricle_conform` runs the format's Rust conformance lens (`pdf`:
   profiles `pdfa4`, `pdfua2`, `wtpdf`, default `structural`; `cgm`:
   `webcgm21`, default; `ps`: profiles `postscript-level-1`,
@@ -70,7 +79,9 @@ Tool failures (malformed base64, unknown format names, and the hub's
 `NoConformLens` / `UnknownProfile` / `NoRepair` errors) are `isError: true`
 tool results: the error body is in `structuredContent` (and as JSON in the
 text content), with the same stable `kind` / `class` names as
-`claricle-wasm`:
+`claricle-wasm`. Page-selection failures (out-of-range PDF page,
+non-PDF non-zero page) are `projection` errors whose `loss` carries the
+`page-out-of-range` or `page-selection-unsupported` entry:
 
 | `kind` | `class` | extra fields |
 | ------ | ------- | ------------ |
@@ -212,8 +223,8 @@ MCP client discovers them after `initialize`.
 ## Crate layout
 
 * `src/tools.rs` — tool definitions, argument validation, hub calls
-  (`claricle::supports`, `claricle::convert`, `claricle::conform`) and the
-  `ToolError` / `CallError` model.
+  (`claricle::supports`, `claricle::convert`, `claricle::convert_page`,
+  `claricle::conform`) and the `ToolError` / `CallError` model.
 * `src/server.rs` — JSON-RPC 2.0 / MCP message dispatch (`handle_message`,
   `handle_line`) and the stdio loop (`serve`).
 * `src/base64.rs` — RFC 4648 standard base64 for `bytes_base64`.

@@ -5,7 +5,8 @@
 // the first argument / in CLARICLE_WASM_PKG) and exercises the hub on wasm32:
 // the format catalog and the full supports matrix, the raster lane
 // (SVG <-> PNG, PNG <-> DIB, and the JPEG/WebP/TIFF/GIF/BMP/AVIF/JPEG XL/HEIC
-// codecs), the vector lane (EMF, PDF, PS/EPS, WMF, CGM), the
+// codecs), the vector lane (EMF, PDF, PS/EPS, WMF, CGM), multi-page PDF page
+// selection through convertPage, the
 // raster -> vector tracing lane, the QR lane, the conformance lenses
 // (PDF/CGM/PostScript/SVG/PNG/EMF), the loss-report shape and the structured error mapping. Every supported pair in
 // the 17x17 matrix is converted (either bytes + loss or a loud projection
@@ -43,15 +44,15 @@ try {
   entry = resolveEntry(packageArg);
   const loaded = await import(pathToFileURL(entry).href);
   api = loaded && typeof loaded.convert === "function" ? loaded : loaded.default;
-  if (!api || typeof api.convert !== "function") {
-    throw new Error(`${entry} does not export convert/supports/formats/conform/repair`);
+  if (!api || typeof api.convert !== "function" || typeof api.convertPage !== "function") {
+    throw new Error(`${entry} does not export convert/convertPage/supports/formats/conform/repair`);
   }
 } catch (error) {
   console.log(`FAIL load package ${packageArg}: ${error && error.message ? error.message : error}`);
   process.exit(1);
 }
 
-const { convert, supports, formats, conform, repair } = api;
+const { convert, convertPage, supports, formats, conform, repair } = api;
 
 let passed = 0;
 let failed = 0;
@@ -176,6 +177,36 @@ const SIMPLE_EPS =
   "0 0 1 setrgbcolor\n" +
   "newpath 10 10 moveto 50 10 lineto 50 50 lineto 10 50 lineto closepath fill\n" +
   "showpage\n";
+
+// A two-page PDF (classic xref table, ASCII only so string offsets are byte
+// offsets): page 0 draws a red rectangle at the lower left of a 100x100
+// page, page 1 a blue rectangle at the upper right.
+function twoPagePdf() {
+  const page0 = "1 0 0 rg\n10 10 m 40 10 l 40 40 l 10 40 l h f\n";
+  const page1 = "0 0 1 rg\n60 60 m 90 60 l 90 90 l 60 90 l h f\n";
+  const bodies = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> /Contents 5 0 R >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Resources << >> /Contents 6 0 R >>",
+    `<< /Length ${page0.length} >>\nstream\n${page0}\nendstream`,
+    `<< /Length ${page1.length} >>\nstream\n${page1}\nendstream`,
+  ];
+  let text = "%PDF-1.4\n";
+  const offsets = [];
+  bodies.forEach((body, index) => {
+    offsets.push(text.length);
+    text += `${index + 1} 0 obj\n${body}\nendobj\n`;
+  });
+  const xrefOffset = text.length;
+  text += "xref\n0 7\n";
+  text += "0000000000 65535 f \n";
+  for (const offset of offsets) {
+    text += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  }
+  text += `trailer\n<< /Size 7 /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`;
+  return utf8(text);
+}
 
 // A minimal binary CGM (ISO/IEC 8632-3 short-form elements) drawing one
 // green-filled polygon: the same fixture as claricle's `cgm_fill_fixture`.
@@ -535,6 +566,75 @@ check("pdf -> png rasterizes a PDF page", () => {
   must(size.width > 0 && size.height > 0, `got ${size.width}x${size.height}`);
   assertLossShape(result.loss, "pdf -> png");
   return `${result.bytes.length} bytes, ${size.width}x${size.height}, faithful=${result.loss.faithful}`;
+});
+
+check("convertPage selects a page of a multi-page PDF", () => {
+  const pdf = twoPagePdf();
+  const page0 = convertPage(pdf, "pdf", "svg", 0);
+  const page1 = convertPage(pdf, "pdf", "svg", 1);
+  const first = convert(pdf, "pdf", "svg");
+  must(bytesEqual(page0.bytes, first.bytes), "page 0 must match convert()");
+  assertLossShape(page0.loss, "convertPage pdf page 0");
+  assertLossShape(page1.loss, "convertPage pdf page 1");
+  must(!bytesEqual(page1.bytes, page0.bytes), "page 1 must differ from page 0");
+  const text0 = new TextDecoder().decode(page0.bytes);
+  const text1 = new TextDecoder().decode(page1.bytes);
+  must(
+    text0.includes("#FF0000") && !text0.includes("#0000FF"),
+    "page 0 should draw the red rectangle",
+  );
+  must(
+    text1.includes("#0000FF") && !text1.includes("#FF0000"),
+    "page 1 should draw the blue rectangle",
+  );
+  const png0 = convertPage(pdf, "pdf", "png", 0);
+  const png1 = convertPage(pdf, "pdf", "png", 1);
+  must(startsWithBytes(png0.bytes, PNG_SIGNATURE), "page 0 PNG signature missing");
+  must(startsWithBytes(png1.bytes, PNG_SIGNATURE), "page 1 PNG signature missing");
+  must(!bytesEqual(png0.bytes, png1.bytes), "PDF page rasterizations must differ");
+  return `page0=${page0.bytes.length} page1=${page1.bytes.length} bytes`;
+});
+
+check("convertPage rejects out-of-range and non-PDF page selection", () => {
+  const pdf = twoPagePdf();
+  const outOfRange = expectError(
+    () => convertPage(pdf, "pdf", "svg", 2),
+    { name: "ProjectionError", kind: "projection", class: "ProjectionError" },
+    "convertPage pdf page 2",
+  );
+  assertLossShape(outOfRange.loss, "convertPage pdf page 2 error.loss");
+  must(outOfRange.loss.faithful === false, "out-of-range loss must be loud");
+  must(
+    outOfRange.loss.entries.length === 1 &&
+      outOfRange.loss.entries[0].code === "page-out-of-range",
+    `expected page-out-of-range, got ${JSON.stringify(outOfRange.loss.entries)}`,
+  );
+  const detail = outOfRange.loss.entries[0].detail;
+  must(
+    detail.includes("page 2") && detail.includes("2 page(s)"),
+    `detail should name the page and count: ${detail}`,
+  );
+  must(outOfRange.bytes === undefined, "an out-of-range page must not return output bytes");
+
+  const nonPdfPage0 = convertPage(fixture.svg, "svg", "png", 0);
+  const nonPdfDefault = convert(fixture.svg, "svg", "png");
+  must(bytesEqual(nonPdfPage0.bytes, nonPdfDefault.bytes), "non-PDF page 0 must equal convert()");
+  const unsupported = expectError(
+    () => convertPage(fixture.svg, "svg", "png", 1),
+    { name: "ProjectionError", kind: "projection", class: "ProjectionError" },
+    "convertPage svg page 1",
+  );
+  assertLossShape(unsupported.loss, "convertPage svg page 1 error.loss");
+  must(
+    unsupported.loss.entries.some((entry) => entry.code === "page-selection-unsupported"),
+    `expected page-selection-unsupported, got ${JSON.stringify(unsupported.loss.entries)}`,
+  );
+  expectError(
+    () => convertPage(fixture.svg, "webpx", "png", 0),
+    { name: "ArgumentError", kind: "invalid_format", class: "ArgumentError", input: "webpx" },
+    "convertPage unknown format",
+  );
+  return `out-of-range=${outOfRange.loss.entries[0].code}, non-pdf=${unsupported.loss.entries[0].code}`;
 });
 
 check("ps -> svg converts a PostScript page", () => {

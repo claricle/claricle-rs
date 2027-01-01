@@ -5,6 +5,7 @@ The single conversion entry point over the format models and the super-models
 
 ```rust
 let (bytes, report) = claricle::convert(input, Format::Svg, Format::Pdf)?;
+let (page, report) = claricle::convert_page(pdf_bytes, Format::Pdf, Format::Svg, 1)?; // second page
 ```
 
 Every conversion composes through a super-model — the Eikogram Drawing Model
@@ -255,7 +256,7 @@ a `ToDrawing` playback but no `FromDrawing` writer):
 | `svg`  | `eikogram-svg` (`SvgSource`, the emfsvg-parity ingest) | `eikogram-svg` (`Document::from_drawing`, `EmfsvgSvgBuilder` profile) |
 | `emf`  | `eikogram-emf` 0.1.1 | `eikogram-emf` 0.1.1 (`drawing_to_emf`) |
 | `cgm`  | `eikogram-cgm` 0.1.2 (binary and clear-text encodings) | `eikogram-cgm` 0.1.2 |
-| `pdf`  | `eikogram-pdf` 0.1.2 (first page) | `eikogram-pdf` 0.1.2 (`drawing_to_document`, `to_bytes`) |
+| `pdf`  | `eikogram-pdf` 0.1.2 (first page by default; `convert_page` selects any page) | `eikogram-pdf` 0.1.2 (`drawing_to_document`, `to_bytes`) |
 | `ps`   | `eikogram-ps` 0.1.6 (PS/EPS source, first page) | `eikogram-ps` 0.1.6 (`drawing_to_postscript`) |
 | `wmf`  | `eikogram-emf` 0.1.1 (`wmf::parse`, `eikogram::wmf::playback`; standard and placeable WMF) | — (no WMF writer) |
 
@@ -263,6 +264,19 @@ WMF playback records what the drawing model cannot express as stable `wmf-*`
 loss codes in the same `LossReport`, and a whole-projection playback failure
 (a degenerate placeable box or a standard WMF with nothing drawn) answers
 `Error::Projection` with the `wmf-playback` entry.
+
+`convert_page(bytes, from, to, page)` is the additive multi-page source
+selection entry point: `page` is a zero-based page index. `page = 0`
+delegates to `convert` for every source format (byte-identical result).
+PDF sources select the page from the document's page tree (through
+`eikogram_pdf::Page` and `eikogram_pdf::page_to_drawing`) and compose the
+same drawing, raster and QR target lanes as `convert`; the selected page is
+faithful-or-loud exactly like `convert`'s PDF source. Out-of-range PDF pages
+answer `Error::Projection` with the `page-out-of-range` loss entry, a
+non-PDF source with `page > 0` answers `Error::Projection` with the
+`page-selection-unsupported` loss entry, and invalid PDF bytes (including
+encrypted input without a password) stay `Error::Decode`. The default
+`convert` behaviour is unchanged: PDF sources still convert the first page.
 
 ### Raster lane (`png`, `dib`, `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`, `heic`)
 
@@ -387,6 +401,10 @@ Some common sources of projection loss are:
   while still returning the drawing; `wmf -> ps` lowers the rectangle shape
   as its path (`shape-approximated`), and a whole-projection playback
   failure refuses with `wmf-playback`;
+* page selection (`convert_page`) — an out-of-range PDF page index answers
+  `page-out-of-range` (the detail names the requested page and the document's
+  page count) and `page > 0` on a non-PDF source answers
+  `page-selection-unsupported`; both are `Error::Projection` with no output;
 * every vector -> raster pair — content the rasterizer does not model (text
   runs, embedded images, pattern and hatch fills, `clip-from-path`) answers
   the rasterizer's loss code (`text`, `image`, `pattern-fill`, `hatch-fill`,
@@ -415,9 +433,10 @@ Some common sources of projection loss are:
 ## WebAssembly bindings
 
 `claricle-wasm/` is the wasm-bindgen binding crate over the hub: `convert`
-(converted bytes + loss report), `supports`, `formats`, `conform`
-(diagnostics-v1 report) and `repair` (deterministic SVG repair: repaired
-bytes, fixes and changed flag), with structured JS error mapping. Its
+(converted bytes + loss report), `convertPage` (zero-based page selection
+for multi-page PDF sources, same result shape), `supports`, `formats`,
+`conform` (diagnostics-v1 report) and `repair` (deterministic SVG repair:
+repaired bytes, fixes and changed flag), with structured JS error mapping. Its
 pure-Rust surface (`claricle-wasm/src/api.rs`) is unit-tested natively; see
 `claricle-wasm/README.md` for the full JavaScript surface and build notes.
 
@@ -428,13 +447,14 @@ npm install claricle-wasm
 ```
 
 ```js
-const { convert, supports, formats, conform, repair } = require("claricle-wasm");
+const { convert, convertPage, supports, formats, conform, repair } = require("claricle-wasm");
 
 formats();                  // ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "avif", "jxl", "heic", "qr"]
 supports("svg", "png");    // true
 supports("png", "svg");    // true (raster -> vector tracing)
 const { bytes, loss } = convert(inputBytes, "svg", "png");
 // bytes: Uint8Array; loss: { faithful, entries: [{ code, detail }] }
+const second = convertPage(multiPagePdfBytes, "pdf", "svg", 1); // zero-based page index
 const report = conform(pdfBytes, "pdf", "pdfa4"); // diagnostics-v1 report
 const fixed = repair(svgBytes, "svg");
 // fixed: { bytes: Uint8Array, fixes: [{ code, message, details }], changed: boolean }
@@ -456,7 +476,7 @@ claricle-wasm/scripts/build-npm.sh --target bundler  # -> claricle-wasm/pkg-bund
 ```
 
 ```js
-import init, { convert, supports, formats, conform, repair } from "./pkg-web/claricle_wasm.js";
+import init, { convert, convertPage, supports, formats, conform, repair } from "./pkg-web/claricle_wasm.js";
 await init();
 const { bytes, loss } = convert(inputBytes, "svg", "png");
 ```
@@ -521,8 +541,9 @@ script auto-detects the macOS toolchain and CI installs the Ubuntu packages).
 library plus the `claricle-mcp` binary serving newline-delimited JSON-RPC
 2.0 over MCP's stdio transport. It exposes five tools — `claricle_formats`
 (the format catalog and the `supports` matrix), `claricle_supports`
-(`{from, to} -> {supported}`), `claricle_convert` (`{bytes_base64, from, to}`
--> converted `bytes_base64` plus the loss report), `claricle_conform`
+(`{from, to} -> {supported}`), `claricle_convert` (`{bytes_base64, from, to, page?}`
+-> converted `bytes_base64` plus the loss report; optional zero-based `page`
+selects a PDF page), `claricle_conform`
 (`{bytes_base64, format, profile?}` -> diagnostics-v1 report) and
 `claricle_repair` (`{bytes_base64, format}` -> repaired `bytes_base64`,
 `fixes` and `changed`) — with

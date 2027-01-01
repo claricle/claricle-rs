@@ -130,6 +130,38 @@ pub fn convert(bytes: &[u8], from: &str, to: &str) -> Result<ConvertOutput, Wasm
     })
 }
 
+/// Converts the selected page of a multi-page source (`page` is a zero-based
+/// page index) from format `from` to format `to` through the hub.
+///
+/// Page selection is supported for PDF sources: page 0 converts exactly as
+/// [`convert`], and a non-zero page projects that PDF page through the same
+/// target lanes. A non-PDF source answers page 0 through the default
+/// conversion (`convert`) and a `page-selection-unsupported` projection
+/// error for any other page; a PDF page index past the document's last page
+/// answers `page-out-of-range`.
+///
+/// # Errors
+///
+/// Returns [`WasmError::InvalidFormat`] for an unknown format name, and the
+/// hub's [`claricle::Error`] variants mapped onto [`WasmError`] otherwise:
+/// unsupported pair, decode failure, projection loss/failure (including the
+/// `page-out-of-range` and `page-selection-unsupported` loss entries), or
+/// serializer failure.
+pub fn convert_page(
+    bytes: &[u8],
+    from: &str,
+    to: &str,
+    page: usize,
+) -> Result<ConvertOutput, WasmError> {
+    let from = parse_format(from)?;
+    let to = parse_format(to)?;
+    let (bytes, loss) = claricle::convert_page(bytes, from, to, page).map_err(WasmError::from)?;
+    Ok(ConvertOutput {
+        bytes,
+        loss: LossView::from_report(&loss),
+    })
+}
+
 /// Runs the hub conformance lens for `format` (the lens's default profile
 /// when `profile` is `None`) and returns the diagnostics-v1 report.
 ///
@@ -626,6 +658,170 @@ mod tests {
             Value::Reference { oid: 1, gen: 0 },
         )]));
         eikogram_pdf::to_bytes(&document)
+    }
+
+    /// A two-page PDF built through the eikogram-pdf document model and
+    /// writer: page 0 draws a red rectangle at the lower left of a 100x100
+    /// page, page 1 a blue rectangle at the upper right.
+    fn two_page_pdf() -> Vec<u8> {
+        use eikogram_pdf::model::{Document, Object, Value};
+
+        fn page(oid: i64, contents: i64) -> Object {
+            Object::indirect(
+                Value::Dictionary(vec![
+                    (Value::name(b"Type"), Value::name(b"Page")),
+                    (Value::name(b"Parent"), Value::Reference { oid: 2, gen: 0 }),
+                    (
+                        Value::name(b"MediaBox"),
+                        Value::Array(vec![
+                            Value::Integer(0),
+                            Value::Integer(0),
+                            Value::Integer(100),
+                            Value::Integer(100),
+                        ]),
+                    ),
+                    (Value::name(b"Resources"), Value::Dictionary(vec![])),
+                    (
+                        Value::name(b"Contents"),
+                        Value::Reference {
+                            oid: contents,
+                            gen: 0,
+                        },
+                    ),
+                ]),
+                oid,
+                0,
+            )
+        }
+
+        fn content(oid: i64, bytes: &[u8]) -> Object {
+            Object::indirect(
+                Value::Stream {
+                    dict: vec![],
+                    bytes: bytes.to_vec(),
+                },
+                oid,
+                0,
+            )
+        }
+
+        let mut document = Document {
+            version: Some("1.7".to_string()),
+            ..Document::default()
+        };
+        document.insert(Object::indirect(
+            Value::Dictionary(vec![
+                (Value::name(b"Type"), Value::name(b"Catalog")),
+                (Value::name(b"Pages"), Value::Reference { oid: 2, gen: 0 }),
+            ]),
+            1,
+            0,
+        ));
+        document.insert(Object::indirect(
+            Value::Dictionary(vec![
+                (Value::name(b"Type"), Value::name(b"Pages")),
+                (
+                    Value::name(b"Kids"),
+                    Value::Array(vec![
+                        Value::Reference { oid: 3, gen: 0 },
+                        Value::Reference { oid: 4, gen: 0 },
+                    ]),
+                ),
+                (Value::name(b"Count"), Value::Integer(2)),
+            ]),
+            2,
+            0,
+        ));
+        document.insert(page(3, 5));
+        document.insert(page(4, 6));
+        document.insert(content(
+            5,
+            b"1 0 0 rg\n10 10 m 40 10 l 40 40 l 10 40 l h f\n",
+        ));
+        document.insert(content(
+            6,
+            b"0 0 1 rg\n60 60 m 90 60 l 90 90 l 60 90 l h f\n",
+        ));
+        document.trailer = Some(Value::Dictionary(vec![(
+            Value::name(b"Root"),
+            Value::Reference { oid: 1, gen: 0 },
+        )]));
+        eikogram_pdf::writer::write(&document).expect("the two-page PDF fixture writes")
+    }
+
+    #[test]
+    fn convert_page_selects_a_pdf_page_and_refuses_other_sources() {
+        let pdf = two_page_pdf();
+
+        // Page 0 equals the default conversion for every source.
+        let default_svg = convert(&pdf, "pdf", "svg").expect("pdf -> svg converts");
+        let page0 = convert_page(&pdf, "pdf", "svg", 0).expect("page 0 converts");
+        assert_eq!(page0, default_svg);
+        assert!(page0.bytes.starts_with(b"<?xml"));
+
+        // Page 1 selects the second page's drawing: different content.
+        let page1 = convert_page(&pdf, "pdf", "svg", 1).expect("page 1 converts");
+        assert!(page1.loss.faithful);
+        assert_ne!(page1.bytes, default_svg.bytes);
+        let page0_text = std::str::from_utf8(&default_svg.bytes).expect("SVG is UTF-8");
+        let page1_text = std::str::from_utf8(&page1.bytes).expect("SVG is UTF-8");
+        assert!(page0_text.contains("#FF0000"), "{page0_text}");
+        assert!(!page0_text.contains("#0000FF"), "{page0_text}");
+        assert!(page1_text.contains("#0000FF"), "{page1_text}");
+        assert!(!page1_text.contains("#FF0000"), "{page1_text}");
+
+        // Determinism.
+        assert_eq!(
+            convert_page(&pdf, "pdf", "svg", 1).expect("page 1 converts again"),
+            page1
+        );
+
+        // PDF -> PNG page selection composes the raster lane.
+        let png0 = convert_page(&pdf, "pdf", "png", 0).expect("page 0 -> png");
+        let png1 = convert_page(&pdf, "pdf", "png", 1).expect("page 1 -> png");
+        for output in [&png0, &png1] {
+            assert!(output.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        }
+        assert_ne!(png0.bytes, png1.bytes);
+
+        // Out-of-range page: loud projection error, no output.
+        let error = convert_page(&pdf, "pdf", "svg", 2).expect_err("page 2 is out of range");
+        assert_eq!(error.kind(), "projection");
+        assert_eq!(error.class_name(), "ProjectionError");
+        let body = error.to_json();
+        let entries = body["loss"]["entries"]
+            .as_array()
+            .expect("loss entries is an array");
+        assert_eq!(entries.len(), 1, "{body}");
+        assert_eq!(entries[0]["code"], "page-out-of-range");
+        let detail = entries[0]["detail"].as_str().expect("detail is a string");
+        assert!(detail.contains("page 2"), "{detail}");
+        assert!(detail.contains("2 page(s)"), "{detail}");
+
+        // Non-PDF page 0 is the default conversion; page > 0 is loud.
+        let svg = SIMPLE_SVG.as_bytes();
+        let default_emf = convert(svg, "svg", "emf").expect("svg -> emf converts");
+        assert_eq!(
+            convert_page(svg, "svg", "emf", 0).expect("svg page 0 converts"),
+            default_emf
+        );
+        let error = convert_page(svg, "svg", "emf", 1).expect_err("svg has no page 1");
+        assert_eq!(error.kind(), "projection");
+        assert_eq!(error.class_name(), "ProjectionError");
+        let body = error.to_json();
+        let entries = body["loss"]["entries"]
+            .as_array()
+            .expect("loss entries is an array");
+        assert_eq!(entries.len(), 1, "{body}");
+        assert_eq!(entries[0]["code"], "page-selection-unsupported");
+        assert!(entries[0]["detail"]
+            .as_str()
+            .is_some_and(|detail| detail.contains("svg")));
+
+        // Unknown format names still map to invalid_format.
+        let error = convert_page(svg, "webpx", "emf", 0).expect_err("webpx is not a format");
+        assert_eq!(error.kind(), "invalid_format");
+        assert_eq!(error.class_name(), "ArgumentError");
     }
 
     #[test]
