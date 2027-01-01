@@ -490,12 +490,12 @@ fn claricle_conform_on_a_small_pdf_returns_the_diagnostics_v1_report() {
     // A format with no Rust conform lens.
     let result = tool_call_result(
         "claricle_conform",
-        json!({ "bytes_base64": base64::encode(b"anything"), "format": "emf" }),
+        json!({ "bytes_base64": base64::encode(b"anything"), "format": "wmf" }),
     );
     let error = tool_error(&result);
     assert_eq!(error["kind"], "no_conform_lens");
     assert_eq!(error["class"], "NoConformLens");
-    assert_eq!(error["format"], "emf");
+    assert_eq!(error["format"], "wmf");
 
     // The SVG lens: the default secure-static profile validates a clean
     // document and flags a script element; the alias names the same profile.
@@ -550,6 +550,87 @@ fn claricle_conform_on_a_small_pdf_returns_the_diagnostics_v1_report() {
     assert_eq!(error["kind"], "decode");
     assert_eq!(error["class"], "DecodeError");
     assert_eq!(error["format"], "pdf");
+}
+
+/// A minimal valid EMF: an 88-byte EMR_HEADER and a 20-byte EMR_EOF.
+fn minimal_emf_bytes() -> Vec<u8> {
+    let mut out = Vec::new();
+    for value in [
+        1u32,
+        88,
+        0,
+        0,
+        10,
+        10,
+        0,
+        0,
+        100,
+        100,
+        0x464D_4520,
+        0x0001_0000,
+        108,
+        2,
+    ] {
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&0u16.to_le_bytes());
+    for value in [0u32, 0, 0, 10, 10, 3, 3] {
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    assert_eq!(out.len(), 88);
+    for value in [14u32, 20, 0, 0, 20] {
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    out
+}
+
+#[test]
+fn claricle_conform_on_an_emf_metafile_runs_the_hub_lens() {
+    let emf = minimal_emf_bytes();
+    let result = tool_call_result(
+        "claricle_conform",
+        json!({ "bytes_base64": base64::encode(&emf), "format": "emf" }),
+    );
+    assert_eq!(result["isError"], false);
+    let report = &result["structuredContent"];
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["producer"]["name"], "claricle");
+    assert_eq!(report["profile"]["id"], "emf");
+    assert_eq!(report["valid"], true);
+    assert_eq!(report["diagnostics"], json!([]));
+
+    // The tolerant profile downgrades a drifted record count to a warning.
+    let mut drifted = emf.clone();
+    drifted[52..56].copy_from_slice(&99u32.to_le_bytes());
+    let strict = tool_call_result(
+        "claricle_conform",
+        json!({ "bytes_base64": base64::encode(&drifted), "format": "emf" }),
+    );
+    assert_eq!(strict["isError"], false);
+    assert_eq!(strict["structuredContent"]["valid"], false);
+    assert_eq!(
+        strict["structuredContent"]["diagnostics"][0]["requirement_id"],
+        "emf.header.records-count"
+    );
+    let tolerant = tool_call_result(
+        "claricle_conform",
+        json!({
+            "bytes_base64": base64::encode(&drifted),
+            "format": "emf",
+            "profile": "emf-tolerant"
+        }),
+    );
+    assert_eq!(tolerant["isError"], false);
+    let report = &tolerant["structuredContent"];
+    assert_eq!(report["profile"]["id"], "emf-tolerant");
+    assert_eq!(report["valid"], true);
+    assert_eq!(
+        report["diagnostics"][0]["requirement_id"],
+        "emf.header.records-count"
+    );
+    assert_eq!(report["diagnostics"][0]["severity"], "warning");
+    assert!(report["diagnostics"][0]["context"]["waiver"].is_string());
 }
 
 #[test]

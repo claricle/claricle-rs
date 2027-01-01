@@ -34,7 +34,9 @@ the tool surface) and a binary (`claricle-mcp`, the stdio server).
   `svg_2_secure_static` or its alias `svg-secure-static`, default
   `svg_2_secure_static`; `png`: the PNG 1.2 datastream profile `png`,
   aliases `png-1.2` and `png1`, default `png`, report profile id
-  `png-1.2`). A format without a lens answers a `no_conform_lens`
+  `png-1.2`; `emf`: profiles `emf` (default, structural), `emf-strict`
+  and `emf-tolerant`, report profile id equal to the resolved profile
+  name). A format without a lens answers a `no_conform_lens`
   error — never a fake pass.
 * `claricle_repair` deterministically repairs SVG bytes (the only format
   with a repair) and returns the repaired bytes, the fixes applied in
@@ -90,7 +92,7 @@ Every error body also carries `message`.
 cargo build -p claricle-mcp --release
 
 # Unit tests (base64, tool surface, protocol dispatch) plus the integration
-# suite (real SVG -> EMF, WMF -> SVG, PDF, PostScript, SVG and PNG conform,
+# suite (real SVG -> EMF, WMF -> SVG, PDF, PostScript, SVG, PNG and EMF conform,
 # and a spawned-binary stdio session).
 cargo test -p claricle-mcp
 ```

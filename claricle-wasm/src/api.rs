@@ -144,9 +144,10 @@ pub fn convert(bytes: &[u8], from: &str, to: &str) -> Result<ConvertOutput, Wasm
 /// `structural`), `cgm` (`webcgm21`), `ps` (`postscript-level-1`,
 /// `postscript-level-2`, `postscript-level-3`; default from the source's
 /// `%%LanguageLevel`), `svg` (`svg_2_secure_static`, alias
-/// `svg-secure-static`; default `svg_2_secure_static`) and `png` (`png`,
+/// `svg-secure-static`; default `svg_2_secure_static`), `png` (`png`,
 /// aliases `png-1.2` and `png1`; default `png`; report profile id
-/// `png-1.2`).
+/// `png-1.2`) and `emf` (`emf` (default, structural), `emf-strict`,
+/// `emf-tolerant`; report profile id equal to the resolved profile name).
 pub fn conform(
     bytes: &[u8],
     format: &str,
@@ -294,6 +295,7 @@ impl From<claricle::Error> for WasmError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use claricle::lens_core::Severity;
 
     /// A faithful 16x16 SVG: one filled rectangle, no device-space fields
     /// and no content the rasterizer does not model.
@@ -764,14 +766,57 @@ mod tests {
     }
 
     #[test]
+    fn conform_on_emf_returns_a_diagnostics_v1_report() {
+        let (emf, _) = claricle::convert(
+            SIMPLE_SVG.as_bytes(),
+            claricle::Format::Svg,
+            claricle::Format::Emf,
+        )
+        .expect("svg -> emf converts");
+        let report = conform(&emf, "emf", None).expect("the EMF lens runs");
+        assert_eq!(report.schema_version, 1);
+        assert_eq!(report.producer.name, "claricle");
+        assert_eq!(report.profile.id, "emf");
+        // The hub writer writes the producer's zero Bytes placeholder; the
+        // structural profile flags it and the tolerant profile warns.
+        assert!(!report.is_valid());
+        assert_eq!(report.diagnostics()[0].requirement_id, "emf.header.bytes");
+        let tolerant =
+            conform(&emf, "emf", Some("emf-tolerant")).expect("the tolerant profile runs");
+        assert_eq!(tolerant.profile.id, "emf-tolerant");
+        assert!(tolerant.is_valid());
+        assert_eq!(tolerant.diagnostics()[0].severity, Severity::Warning);
+        let strict = conform(&emf, "emf", Some("emf-strict")).expect("the strict profile runs");
+        assert_eq!(strict.profile.id, "emf-strict");
+        assert!(!strict.is_valid());
+
+        // A bad RecordSignature is a report finding, never a decode error.
+        let mut corrupt = emf.clone();
+        corrupt[40] ^= 0xff;
+        let report = conform(&corrupt, "emf", None).expect("the EMF lens runs on a bad signature");
+        assert!(!report.is_valid());
+        assert_eq!(
+            report.diagnostics()[0].requirement_id,
+            "emf.header.signature"
+        );
+
+        let unknown = conform(&emf, "emf", Some("not-a-profile"))
+            .expect_err("not-a-profile is not an EMF profile");
+        assert_eq!(unknown.kind(), "unknown_profile");
+        assert_eq!(unknown.class_name(), "UnknownProfile");
+        assert_eq!(unknown.to_json()["format"], "emf");
+        assert_eq!(unknown.to_json()["profile"], "not-a-profile");
+    }
+
+    #[test]
     fn conform_errors_map_to_lens_kinds_and_classes() {
         // A format with no Rust conform lens.
-        let lens = conform(b"anything", "emf", None).expect_err("emf has no Rust lens");
+        let lens = conform(b"anything", "wmf", None).expect_err("wmf has no Rust lens");
         assert_eq!(lens.kind(), "no_conform_lens");
         assert_eq!(lens.class_name(), "NoConformLens");
         let body = lens.to_json();
         assert_eq!(body["class"], "NoConformLens");
-        assert_eq!(body["format"], "emf");
+        assert_eq!(body["format"], "wmf");
 
         // An undefined profile for a lens-backed format.
         let profile = conform(&plain_pdf(), "pdf", Some("not-a-profile"))

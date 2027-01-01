@@ -18,7 +18,8 @@ loud).
 `claricle::conform` composes the Rust conformance lenses folded into the
 format crates (`eikogram_pdf::conform`, `eikogram_cgm::conform`,
 `eikogram_ps::conform`, `eikogram_svg::conform`) and the hub's own PNG
-chunk-walk lens (`claricle::png_conform`), and returns the
+chunk-walk and EMF metafile lenses (`claricle::png_conform`,
+`claricle::emf_conform`), and returns the
 diagnostics-v1 `lens_core::Report` (claricle/claricle#172):
 
 ```rust
@@ -36,9 +37,10 @@ for diagnostic in report.diagnostics() {
 | `ps` | `eikogram-ps` (`conform` module) | `postscript-level-1`, `postscript-level-2`, `postscript-level-3` (the source's `%%LanguageLevel`, Level 3 when absent or outside 1..3) |
 | `svg` | `eikogram-svg` (`conform` module) | `svg_2_secure_static`, alias `svg-secure-static` (`svg_2_secure_static`) |
 | `png` | `claricle` (`png_conform` module) | `png`, aliases `png-1.2` and `png1` (`png`; report profile id `png-1.2`) |
+| `emf` | `claricle` (`emf_conform` module) | `emf` (default, structural), `emf-strict`, `emf-tolerant` (report profile id equal to the resolved profile name) |
 
 `profile: None` runs the lens's default profile. A format with no Rust
-conformance lens (EMF, WMF, DIB, JPEG, WEBP, TIFF, GIF, BMP, AVIF,
+conformance lens (WMF, DIB, JPEG, WEBP, TIFF, GIF, BMP, AVIF,
 JXL, HEIC, QR) answers
 `Error::NoConformLens` — never a fake pass; an undefined profile answers
 `Error::UnknownProfile`, and unparseable bytes `Error::Decode`. For
@@ -74,6 +76,37 @@ define yet (`png.PLTE.missing`, `png.IDAT.contiguous`,
 `png.IHDR.single-instance`, `png.chunk.crc`, `png.chunk.type-characters`,
 `png.chunk.reserved-bit`, `png.IHDR.pixel-limit`, and the lens limits); the
 full list is `claricle::png_conform::known_requirement_ids()`.
+
+For EMF, the hub's own lens parses the metafile through `eikogram-emf`
+0.1.1 (`eikogram_emf::parse` with `ParseLimits::default()`) and checks
+the MS-EMF structural rules: the `EMR_HEADER` first, its `" EMF"`
+RecordSignature (`0x464D4520`), Size (`>= 88`, a multiple of 4 and
+matching the header span), Version (`0x00010000`), Bytes and Records
+counters, Reserved (`0x0000`), non-inverted bounds and frame rectangles
+(empty rectangles are warnings), positive reference device sizes, sane
+millimeters, description and pixel-format bounds, record sizes (`>= 8`,
+aligned to 4, inside the file; the parser's truncation diagnostics map to
+`emf.record.size`), `EMR_EOF` present as the last record with
+`SizeLast` equal to its Size, bytes after `EMR_EOF`
+(`emf.file.trailing-bytes`), unframed tail bytes
+(`emf.file.unframed-bytes`), recovered malformed payloads
+(`emf.parse.recovery`) and the parser and lens policy limits. The
+profiles are `emf` (default structural), `emf-strict` and `emf-tolerant`;
+the tolerant profile downgrades the advisory/recovery rules (header
+counters, reference device and millimeter fields, buffer bounds, broken
+record framing (`emf.record.size`), record alignment, missing EOF, EOF
+`SizeLast`, trailing and unframed bytes, parse recovery) to warnings
+carrying the Ruby-compatible `waiver` context reason. The report producer is `claricle` at the hub crate's version with
+citations to the MS-EMF specification
+(`https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-emf/`).
+A parse failure (empty or non-EMF input, a WMF container, a bad first
+record type, a header size below the fixed part, a truncated header or an
+exceeded parser budget) is a finding in the returned report, never
+`Error::Decode`: every byte input yields a diagnostics report. The
+requirement ids are listed by
+`claricle::emf_conform::known_requirement_ids()`; the Ruby
+`eikogram-emf-conform` rule set models record payloads (and EMF+/WMF)
+beyond this structural core.
 
 The report
 is the diagnostics-v1 model of `eikogram::diagnostics` (formerly the
@@ -446,7 +479,9 @@ throw `ArgumentError`, same-format pairs `UnsupportedConversion`, bad input
 `postscript-level-1`, `postscript-level-2`, `postscript-level-3`, default
 from the source's `%%LanguageLevel`; `svg`: `svg_2_secure_static`, alias
 `svg-secure-static`, default `svg_2_secure_static`; `png`: `png`, aliases
-`png-1.2` and `png1`, default `png`, report profile id `png-1.2`) and
+`png-1.2` and `png1`, default `png`, report profile id `png-1.2`; `emf`:
+`emf` (default), `emf-strict`, `emf-tolerant`, report profile id equal to
+the resolved profile name) and
 returns the diagnostics-v1 report object; formats without a lens throw
 `NoConformLens`, an unknown profile `UnknownProfile`. `repair(bytes, format)`
 returns `{ bytes: Uint8Array, fixes: [{ code, message, details }], changed }`
@@ -461,7 +496,7 @@ a no-op returns the input bytes verbatim, a non-SVG format throws `NoRepair`
 ### Size and build
 
 The single `claricle_wasm_bg.wasm` contains the whole hub (all format
-models, the raster/tracing lanes and the PDF/CGM/PostScript/SVG/PNG conformance
+models, the raster/tracing lanes and the PDF/CGM/PostScript/SVG/PNG/EMF conformance
 lenses) with no
 per-format tree shaking (`claricle_wasm_bg.wasm` was 2.41 MiB after
 wasm-bindgen and 2.05 MiB after optional `wasm-opt -Oz` in the 0.1.0 build;

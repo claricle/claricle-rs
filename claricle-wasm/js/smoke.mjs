@@ -7,7 +7,7 @@
 // (SVG <-> PNG, PNG <-> DIB, and the JPEG/WebP/TIFF/GIF/BMP/AVIF/JPEG XL/HEIC
 // codecs), the vector lane (EMF, PDF, PS/EPS, WMF, CGM), the
 // raster -> vector tracing lane, the QR lane, the conformance lenses
-// (PDF/CGM/PostScript/SVG/PNG), the loss-report shape and the structured error mapping. Every supported pair in
+// (PDF/CGM/PostScript/SVG/PNG/EMF), the loss-report shape and the structured error mapping. Every supported pair in
 // the 17x17 matrix is converted (either bytes + loss or a loud projection
 // refusal).
 //
@@ -765,6 +765,58 @@ check("conform(png, 'png') flags a corrupted IHDR CRC", () => {
   return `profile=${report.profile.id}, diagnostics=${report.diagnostics.length}`;
 });
 
+check("conform(emf, 'emf') returns the EMF structural report", () => {
+  const report = conform(fixture.emf, "emf");
+  must(report.schema_version === 1, `schema_version is ${report.schema_version}`);
+  must(
+    report.producer && report.producer.name === "claricle",
+    `producer ${JSON.stringify(report.producer)}`,
+  );
+  must(report.profile && report.profile.id === "emf", `profile ${JSON.stringify(report.profile)}`);
+  must(Array.isArray(report.diagnostics), "diagnostics is not an array");
+  // The hub writer writes the producer's zero Bytes placeholder: the
+  // structural profile flags it and the tolerant profile warns.
+  must(
+    report.valid === false,
+    `expected the zero Bytes placeholder to be flagged, got ${JSON.stringify(report.diagnostics)}`,
+  );
+  must(
+    report.diagnostics.some((diagnostic) => diagnostic.requirement_id === "emf.header.bytes"),
+    `expected an emf.header.bytes diagnostic, got ${JSON.stringify(report.diagnostics)}`,
+  );
+  const tolerant = conform(fixture.emf, "emf", "emf-tolerant");
+  must(
+    tolerant.profile && tolerant.profile.id === "emf-tolerant",
+    `profile ${JSON.stringify(tolerant.profile)}`,
+  );
+  must(
+    tolerant.valid === true,
+    `expected a valid tolerant report, got ${JSON.stringify(tolerant.diagnostics)}`,
+  );
+  const strict = conform(fixture.emf, "emf", "emf-strict");
+  must(
+    strict.profile && strict.profile.id === "emf-strict",
+    `profile ${JSON.stringify(strict.profile)}`,
+  );
+  must(strict.valid === false, "expected the strict profile to flag the zero Bytes placeholder");
+  return `profile=${report.profile.id}, diagnostics=${report.diagnostics.length}`;
+});
+
+check("conform(emf, 'emf') flags a corrupted RecordSignature", () => {
+  const corrupt = new Uint8Array(fixture.emf);
+  corrupt[40] ^= 0xff;
+  const report = conform(corrupt, "emf");
+  must(report.valid === false, "expected the corrupted signature to be flagged");
+  must(
+    report.diagnostics.some(
+      (diagnostic) =>
+        diagnostic.requirement_id === "emf.header.signature" && diagnostic.kind === "signature",
+    ),
+    `expected an emf.header.signature diagnostic, got ${JSON.stringify(report.diagnostics)}`,
+  );
+  return `profile=${report.profile.id}, diagnostics=${report.diagnostics.length}`;
+});
+
 // ---------------------------------------------------------------------------
 // Error mapping checks.
 // ---------------------------------------------------------------------------
@@ -835,16 +887,16 @@ check("text rasterization throws ProjectionError carrying the loss report", () =
 
 check("conform on a format without a Rust lens throws NoConformLens", () => {
   expectError(
-    () => conform(fixture.emf, "emf"),
+    () => conform(fixture.wmf, "wmf"),
     {
       name: "NoConformLens",
       kind: "no_conform_lens",
       class: "NoConformLens",
-      format: "emf",
+      format: "wmf",
     },
-    "conform(emf)",
+    "conform(wmf)",
   );
-  return "emf has no Rust lens";
+  return "wmf has no Rust lens";
 });
 
 check("conform with an unknown profile throws UnknownProfile", () => {
