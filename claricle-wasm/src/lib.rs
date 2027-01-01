@@ -7,14 +7,16 @@
 //! ## JavaScript surface
 //!
 //! ```js
-//! import init, { convert, convertPage, supports, formats, conform, repair } from "./pkg/claricle_wasm.js";
+//! import init, { convert, convertWithOptions, convertPage, convertPageWithOptions, supports, formats, conform, repair } from "./pkg/claricle_wasm.js";
 //! await init();
 //!
-//! formats();                 // ["svg","emf","cgm","pdf","ps","wmf","png","dib","jpeg","webp","tiff","gif","bmp","avif","jxl","heic","psd","qr"]
+//! formats();                 // ["svg","emf","cgm","pdf","ps","wmf","png","dib","jpeg","webp","tiff","gif","bmp","avif","jxl","heic","psd","pnm","tga","qoi","dds","qr"]
 //! supports("svg", "png");    // true
 //! const { bytes, loss } = convert(inputBytes, "svg", "png");
 //! // bytes: Uint8Array; loss: { faithful, entries: [{ code, detail }] }
+//! const resized = convertWithOptions(inputBytes, "svg", "png", { resize: { scale: 2 } });
 //! const page = convertPage(multiPagePdfBytes, "pdf", "svg", 1); // zero-based page index
+//! const pageScaled = convertPageWithOptions(multiPagePdfBytes, "pdf", "png", 1, { resize: { width: 50 } });
 //! const report = conform(pdfBytes, "pdf", "pdfa4"); // diagnostics-v1 report
 //! const fixed = repair(svgBytes, "svg");
 //! // fixed: { bytes: Uint8Array, fixes: [{ code, message, details }], changed: boolean }
@@ -27,7 +29,12 @@
 //! index (page 0 converts exactly as `convert`), PDF sources select that
 //! page, a non-PDF source with `page > 0` throws a `ProjectionError` with
 //! `page-selection-unsupported`, and a PDF page index past the last page
-//! throws a `ProjectionError` with `page-out-of-range`. `formats` returns
+//! throws a `ProjectionError` with `page-out-of-range`.
+//! `convertWithOptions(bytes, from, to, options)` and
+//! `convertPageWithOptions(bytes, from, to, page, options)` accept the same
+//! plain options object (`resize`, `color`, `tracing`, `background`; the
+//! hub's `ConvertOptions`): omitted `options` converts exactly like
+//! `convert` / `convertPage`. `formats` returns
 //! the hub's format names in
 //! canonical order. `supports(from, to)` answers whether the hub converts
 //! that pair. `conform(bytes, format, profile?)` returns the diagnostics-v1
@@ -47,6 +54,7 @@
 //! | `decode` | `DecodeError` | `format`, `detail` |
 //! | `projection` | `ProjectionError` | `loss` (`{ faithful, entries }`) |
 //! | `serialize` | `SerializeError` | `format`, `detail` |
+//! | `invalid_option` | `ArgumentError` | `detail` |
 //! | `no_conform_lens` | `NoConformLens` | `format` |
 //! | `unknown_profile` | `UnknownProfile` | `format`, `profile` |
 //! | `no_repair` | `NoRepair` | `format` |

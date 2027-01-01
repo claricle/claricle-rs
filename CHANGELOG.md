@@ -9,6 +9,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Photocraft adoption E13 (claricle/claricle#29): the hub, MCP and wasm
+  surfaces now wire the published dependency crates -- eikogram 0.1.8,
+  eikogram-svg 0.2.4, eikogram-emf 0.1.2 (with the WMF writer), eikogram-ps
+  0.1.7, eikogram-pdf 0.1.3 and eikopixel 0.2.1 -- plus the new raster codec
+  crates eikopixel-pnm 0.1.0, eikopixel-tga 0.1.0, eikopixel-qoi 0.1.0,
+  eikopixel-dds 0.1.0, eikopixel-cms 0.1.0 and eikopixel-caps 0.1.0
+  (eikopixel-psd 0.1.0 remains wired as Format::Psd).
+
+- New raster formats Format::Pnm, Format::Tga, Format::Qoi and Format::Dds
+  (decoding to and encoding from the eikopixel 0.2 Surface through the
+  codec crates' decode/encode with default EncodeOptions). They join every
+  raster/vector/matrix lane (source and target, tracing, rasterization, QR),
+  compose the codec loss reports, and are registered in the conversion
+  ledger, README matrix, MCP FORMATS/formats payload and wasm formats().
+  Hub matrix is now 22 formats / 484 ordered pairs (462 supported, 22
+  unsupported same-format pairs).
+
+- WMF target writer: eikogram-emf 0.1.2's eikogram_emf::eikogram::wmf::
+  drawing_to_wmf backs Format::Wmf, so has_writer is true for Wmf and every
+  pair targeting WMF is wired (drawing -> drawing, vector -> raster
+  rasterization, raster -> WMF tracing and QR -> WMF). WMF lowering losses
+  (wmf-lower-*) compose into the LossReport; a non-finite/non-positive
+  canvas refuses with wmf-write-bounds. WMF playback and conform are
+  unchanged; wmf -> wmf stays unsupported.
+
+- Additive ConvertOptions: convert_with_options and
+  convert_page_with_options (plus convertWithOptions / convertPageWithOptions
+  in wasm and the optional options argument of the MCP claricle_convert
+  tool). ConvertOptions::default() delegates to convert/convert_page, so
+  default bytes and loss reports are unchanged. Options: pixel-surface
+  resize (scale or width/height, ResampleMethod, eikopixel::resample),
+  colour management (ColorIntent, black_point_compensation, srgb
+  convert_to_rgb8 or a built-in eikopixel-cms profile via
+  SurfaceCmsExt::convert_color_space), raster -> vector tracing preset /
+  mode / TracingOptions overrides mapped onto eikogram::TracingOptions, and
+  a vector -> raster background colour (RasterOptions::background). Loss
+  reports compose into the conversion report; invalid option values answer
+  the new Error::InvalidOption (kind invalid_option, class ArgumentError in
+  the MCP and wasm error surfaces). README, MCP and wasm docs, tests and
+  the conversion-matrix ledger updated.
+
 - C2PA-compatible manifest lane (claricle/claricle#207): embed_c2pa(bytes,
   format, C2paManifest) and validate_c2pa(bytes, format) write and verify a
   deterministic JUMBF manifest store (c2pa/c2ma/c2as/c2cl/c2cs, CBOR

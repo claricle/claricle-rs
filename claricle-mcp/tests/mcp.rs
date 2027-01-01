@@ -333,7 +333,7 @@ fn claricle_formats_lists_formats_and_the_supports_matrix() {
         names,
         [
             "svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif",
-            "bmp", "avif", "jxl", "heic", "psd", "qr"
+            "bmp", "avif", "jxl", "heic", "psd", "pnm", "tga", "qoi", "dds", "qr"
         ]
     );
     let matrix = &body["conversion_matrix"];
@@ -346,8 +346,8 @@ fn claricle_formats_lists_formats_and_the_supports_matrix() {
     assert_eq!(matrix["dib"]["pdf"], true);
     assert_eq!(matrix["wmf"]["svg"], true);
     assert_eq!(matrix["wmf"]["png"], true);
-    assert_eq!(matrix["svg"]["wmf"], false);
-    assert_eq!(matrix["qr"]["wmf"], false);
+    assert_eq!(matrix["svg"]["wmf"], true);
+    assert_eq!(matrix["qr"]["wmf"], true);
     assert_eq!(matrix["png"]["jpeg"], true);
     assert_eq!(matrix["jpeg"]["png"], true);
     assert_eq!(matrix["svg"]["bmp"], true);
@@ -355,8 +355,8 @@ fn claricle_formats_lists_formats_and_the_supports_matrix() {
     assert_eq!(matrix["gif"]["qr"], true);
     assert_eq!(matrix["qr"]["jpeg"], true);
     assert_eq!(matrix["jpeg"]["jpeg"], false);
-    assert_eq!(matrix["jpeg"]["wmf"], false);
-    assert_eq!(matrix["bmp"]["wmf"], false);
+    assert_eq!(matrix["jpeg"]["wmf"], true);
+    assert_eq!(matrix["bmp"]["wmf"], true);
     assert_eq!(matrix["png"]["avif"], true);
     assert_eq!(matrix["avif"]["png"], true);
     assert_eq!(matrix["svg"]["jxl"], true);
@@ -364,8 +364,8 @@ fn claricle_formats_lists_formats_and_the_supports_matrix() {
     assert_eq!(matrix["heic"]["qr"], true);
     assert_eq!(matrix["qr"]["avif"], true);
     assert_eq!(matrix["avif"]["avif"], false);
-    assert_eq!(matrix["jxl"]["wmf"], false);
-    assert_eq!(matrix["heic"]["wmf"], false);
+    assert_eq!(matrix["jxl"]["wmf"], true);
+    assert_eq!(matrix["heic"]["wmf"], true);
     assert_eq!(matrix["psd"]["png"], true);
     assert_eq!(matrix["png"]["psd"], true);
     assert_eq!(matrix["psd"]["svg"], true);
@@ -373,8 +373,16 @@ fn claricle_formats_lists_formats_and_the_supports_matrix() {
     assert_eq!(matrix["psd"]["qr"], true);
     assert_eq!(matrix["qr"]["psd"], true);
     assert_eq!(matrix["psd"]["psd"], false);
-    assert_eq!(matrix["psd"]["wmf"], false);
+    assert_eq!(matrix["psd"]["wmf"], true);
     assert_eq!(matrix["wmf"]["psd"], true);
+    assert_eq!(matrix["wmf"]["wmf"], false);
+    assert_eq!(matrix["pnm"]["png"], true);
+    assert_eq!(matrix["png"]["tga"], true);
+    assert_eq!(matrix["qoi"]["dds"], true);
+    assert_eq!(matrix["svg"]["pnm"], true);
+    assert_eq!(matrix["tga"]["qr"], true);
+    assert_eq!(matrix["qr"]["qoi"], true);
+    assert_eq!(matrix["dds"]["dds"], false);
     let jpeg = formats
         .iter()
         .find(|format| format["name"] == "jpeg")
@@ -387,7 +395,7 @@ fn claricle_formats_lists_formats_and_the_supports_matrix() {
         .expect("png is listed");
     assert_eq!(png["kind"], "raster");
     assert_eq!(png["conform_lens"], true);
-    for name in ["avif", "jxl", "heic", "psd"] {
+    for name in ["avif", "jxl", "heic", "psd", "pnm", "tga", "qoi", "dds"] {
         let format = formats
             .iter()
             .find(|format| format["name"] == name)
@@ -437,6 +445,9 @@ fn claricle_supports_reports_pairs_and_rejects_unknown_formats() {
     assert_eq!(result["structuredContent"]["supported"], true);
 
     let result = tool_call_result("claricle_supports", json!({"from": "svg", "to": "wmf"}));
+    assert_eq!(result["structuredContent"]["supported"], true);
+
+    let result = tool_call_result("claricle_supports", json!({"from": "wmf", "to": "wmf"}));
     assert_eq!(result["structuredContent"]["supported"], false);
 
     let result = tool_call_result("claricle_supports", json!({"from": "psd", "to": "png"}));
@@ -449,7 +460,10 @@ fn claricle_supports_reports_pairs_and_rejects_unknown_formats() {
     assert_eq!(result["structuredContent"]["supported"], false);
 
     let result = tool_call_result("claricle_supports", json!({"from": "psd", "to": "wmf"}));
-    assert_eq!(result["structuredContent"]["supported"], false);
+    assert_eq!(result["structuredContent"]["supported"], true);
+
+    let result = tool_call_result("claricle_supports", json!({"from": "pnm", "to": "tga"}));
+    assert_eq!(result["structuredContent"]["supported"], true);
 }
 
 #[test]
@@ -899,8 +913,8 @@ fn claricle_conform_on_an_emf_metafile_runs_the_hub_lens() {
 
 #[test]
 fn claricle_convert_wmf_and_conform_postscript() {
-    // WMF is a source-only vector format: the hub plays it into the drawing
-    // model and converts it to every other format, but no pair targets wmf.
+    // WMF plays into the drawing model as a source and the hub's WMF writer
+    // targets it from every other format; only wmf -> wmf is unsupported.
     let wmf = wmf_rect_fixture();
     let result = tool_call_result(
         "claricle_convert",
@@ -923,17 +937,38 @@ fn claricle_convert_wmf_and_conform_postscript() {
         .contains("<svg"));
     assert_eq!(body["loss"], json!({"faithful": true, "entries": []}));
 
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\">\
+<rect width=\"16\" height=\"16\" fill=\"#ff0000\"/></svg>";
+    let result = tool_call_result(
+        "claricle_convert",
+        json!({
+            "bytes_base64": base64::encode(svg.as_bytes()),
+            "from": "svg",
+            "to": "wmf"
+        }),
+    );
+    assert_eq!(result["isError"], false, "{result}");
+    let out = base64::decode(
+        result["structuredContent"]["bytes_base64"]
+            .as_str()
+            .expect("bytes_base64 is a string"),
+    )
+    .expect("WMF output is base64");
+    assert_eq!(&out[..4], &[0xD7, 0xCD, 0xC6, 0x9A], "placeable WMF key");
+    assert!(result["structuredContent"]["loss"]["faithful"].is_boolean());
+
+    // wmf -> wmf stays unsupported.
     let result = tool_call_result(
         "claricle_convert",
         json!({
             "bytes_base64": base64::encode(&wmf),
-            "from": "svg",
+            "from": "wmf",
             "to": "wmf"
         }),
     );
     let error = tool_error(&result);
     assert_eq!(error["kind"], "unsupported");
-    assert_eq!(error["from"], "svg");
+    assert_eq!(error["from"], "wmf");
     assert_eq!(error["to"], "wmf");
 
     // PostScript conform lens: default level from the document header.
@@ -1430,4 +1465,87 @@ fn claricle_conform_on_png_returns_the_png_12_report() {
     assert_eq!(error["class"], "UnknownProfile");
     assert_eq!(error["format"], "png");
     assert_eq!(error["profile"], "bogus");
+}
+
+#[test]
+fn claricle_convert_options_and_new_codecs() {
+    let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\">\
+<rect width=\"16\" height=\"16\" fill=\"#ff0000\"/></svg>";
+    let result = tool_call_result(
+        "claricle_convert",
+        json!({
+            "bytes_base64": base64::encode(svg.as_bytes()),
+            "from": "svg",
+            "to": "png",
+            "options": {
+                "resize": {"scale": 2.0},
+                "background": [255, 255, 255, 255]
+            }
+        }),
+    );
+    assert_eq!(result["isError"], false, "{result}");
+    let body = &result["structuredContent"];
+    let png = base64::decode(
+        body["bytes_base64"]
+            .as_str()
+            .expect("bytes_base64 is a string"),
+    )
+    .expect("PNG output is base64");
+    assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
+    let width = u32::from_be_bytes(png[16..20].try_into().expect("IHDR width"));
+    let height = u32::from_be_bytes(png[20..24].try_into().expect("IHDR height"));
+    assert_eq!((width, height), (32, 32));
+    assert!(body["loss"]["entries"]
+        .as_array()
+        .expect("loss entries is an array")
+        .iter()
+        .any(|entry| entry["code"] == "precision_reduced"));
+
+    // New raster codec formats convert from and to PNG.
+    for format in ["pnm", "tga", "qoi", "dds"] {
+        let result = tool_call_result(
+            "claricle_convert",
+            json!({
+                "bytes_base64": base64::encode(&png),
+                "from": "png",
+                "to": format
+            }),
+        );
+        assert_eq!(result["isError"], false, "png -> {format}: {result}");
+        assert_eq!(
+            result["structuredContent"]["loss"]["faithful"], true,
+            "png -> {format} is lossless"
+        );
+        let encoded = result["structuredContent"]["bytes_base64"]
+            .as_str()
+            .expect("bytes_base64 is a string");
+        let result = tool_call_result(
+            "claricle_convert",
+            json!({
+                "bytes_base64": encoded,
+                "from": format,
+                "to": "png"
+            }),
+        );
+        assert_eq!(result["isError"], false, "{format} -> png: {result}");
+        assert_eq!(
+            result["structuredContent"]["loss"]["faithful"], true,
+            "{format} -> png is lossless"
+        );
+    }
+
+    // Invalid option value maps to the structured invalid_option error.
+    let result = tool_call_result(
+        "claricle_convert",
+        json!({
+            "bytes_base64": base64::encode(svg.as_bytes()),
+            "from": "svg",
+            "to": "png",
+            "options": {"resize": {"scale": -1.0}}
+        }),
+    );
+    let error = tool_error(&result);
+    assert_eq!(error["kind"], "invalid_option");
+    assert_eq!(error["class"], "ArgumentError");
+    assert!(error["detail"].is_string());
 }

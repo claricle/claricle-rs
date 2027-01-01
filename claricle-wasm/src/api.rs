@@ -12,7 +12,7 @@ use claricle::{Format, LossReport};
 use serde::Serialize;
 
 /// The hub's formats in canonical order (the order [`formats`] answers in).
-pub const FORMATS: [Format; 18] = [
+pub const FORMATS: [Format; 22] = [
     Format::Svg,
     Format::Emf,
     Format::Cgm,
@@ -30,12 +30,16 @@ pub const FORMATS: [Format; 18] = [
     Format::Jxl,
     Format::Heic,
     Format::Psd,
+    Format::Pnm,
+    Format::Tga,
+    Format::Qoi,
+    Format::Dds,
     Format::Qr,
 ];
 
 /// The format names in canonical order: `["svg", "emf", "cgm", "pdf", "ps",
 /// "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "avif", "jxl",
-/// "heic", "psd", "qr"]`.
+/// "heic", "psd", "pnm", "tga", "qoi", "dds", "qr"]`.
 #[must_use]
 pub fn formats() -> Vec<&'static str> {
     FORMATS.iter().map(|format| format.name()).collect()
@@ -43,8 +47,8 @@ pub fn formats() -> Vec<&'static str> {
 
 /// Resolves a format name (`svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`,
 /// `dib`, `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`, `heic`, `psd`,
-/// `qr`) to its hub [`Format`]. Matching ignores surrounding whitespace and
-/// case.
+/// `pnm`, `tga`, `qoi`, `dds`, `qr`) to its hub [`Format`]. Matching ignores
+/// surrounding whitespace and case.
 ///
 /// # Errors
 ///
@@ -164,6 +168,59 @@ pub fn convert_page(
     })
 }
 
+/// Converts `bytes` from format `from` to format `to` with additive
+/// [`claricle::ConvertOptions`] (pixel-surface `resize` and `color`,
+/// raster -> vector `tracing` preset/mode options, vector -> raster
+/// `background`). The default options behave exactly like [`convert`].
+///
+/// # Errors
+///
+/// Returns [`WasmError::InvalidFormat`] for an unknown format name, and the
+/// hub's [`claricle::Error`] variants mapped onto [`WasmError`] otherwise:
+/// `InvalidOption` (`kind: "invalid_option"`, class `ArgumentError`) for an
+/// invalid option value, plus the [`convert`] errors.
+pub fn convert_with_options(
+    bytes: &[u8],
+    from: &str,
+    to: &str,
+    options: &claricle::ConvertOptions,
+) -> Result<ConvertOutput, WasmError> {
+    let from = parse_format(from)?;
+    let to = parse_format(to)?;
+    let (bytes, loss) =
+        claricle::convert_with_options(bytes, from, to, options).map_err(WasmError::from)?;
+    Ok(ConvertOutput {
+        bytes,
+        loss: LossView::from_report(&loss),
+    })
+}
+
+/// Converts the selected page (`page` is a zero-based page index) of a
+/// multi-page source from format `from` to format `to` with additive
+/// [`claricle::ConvertOptions`]. The default options behave exactly like
+/// [`convert_page`].
+///
+/// # Errors
+///
+/// The same errors as [`convert_page`], plus `InvalidOption` for an invalid
+/// option value.
+pub fn convert_page_with_options(
+    bytes: &[u8],
+    from: &str,
+    to: &str,
+    page: usize,
+    options: &claricle::ConvertOptions,
+) -> Result<ConvertOutput, WasmError> {
+    let from = parse_format(from)?;
+    let to = parse_format(to)?;
+    let (bytes, loss) = claricle::convert_page_with_options(bytes, from, to, page, options)
+        .map_err(WasmError::from)?;
+    Ok(ConvertOutput {
+        bytes,
+        loss: LossView::from_report(&loss),
+    })
+}
+
 /// Runs the hub conformance lens for `format` (the lens's default profile
 /// when `profile` is `None`) and returns the diagnostics-v1 report.
 ///
@@ -224,7 +281,7 @@ pub enum WasmError {
 
 impl WasmError {
     /// Stable machine-readable kind, exposed as the JS `err.kind` property:
-    /// `unsupported`, `decode`, `projection`, `serialize`,
+    /// `unsupported`, `decode`, `projection`, `serialize`, `invalid_option`,
     /// `no_conform_lens`, `unknown_profile`, `no_repair` or `invalid_format`.
     #[must_use]
     pub fn kind(&self) -> &'static str {
@@ -233,6 +290,7 @@ impl WasmError {
             WasmError::Hub(claricle::Error::Decode { .. }) => "decode",
             WasmError::Hub(claricle::Error::Projection { .. }) => "projection",
             WasmError::Hub(claricle::Error::Serialize { .. }) => "serialize",
+            WasmError::Hub(claricle::Error::InvalidOption { .. }) => "invalid_option",
             WasmError::Hub(claricle::Error::NoConformLens { .. }) => "no_conform_lens",
             WasmError::Hub(claricle::Error::UnknownProfile { .. }) => "unknown_profile",
             WasmError::Hub(claricle::Error::NoRepair { .. }) => "no_repair",
@@ -258,6 +316,7 @@ impl WasmError {
             WasmError::Hub(claricle::Error::Decode { .. }) => "DecodeError",
             WasmError::Hub(claricle::Error::Projection { .. }) => "ProjectionError",
             WasmError::Hub(claricle::Error::Serialize { .. }) => "SerializeError",
+            WasmError::Hub(claricle::Error::InvalidOption { .. }) => "ArgumentError",
             WasmError::Hub(claricle::Error::NoConformLens { .. }) => "NoConformLens",
             WasmError::Hub(claricle::Error::UnknownProfile { .. }) => "UnknownProfile",
             WasmError::Hub(claricle::Error::NoRepair { .. }) => "NoRepair",
@@ -299,6 +358,9 @@ impl WasmError {
                     serde_json::to_value(LossView::from_report(loss))
                         .expect("a loss view always serializes"),
                 );
+            }
+            WasmError::Hub(claricle::Error::InvalidOption { detail }) => {
+                body.insert("detail".into(), detail.clone().into());
             }
             WasmError::Hub(claricle::Error::NoConformLens { format }) => {
                 body.insert("format".into(), format.name().into());
@@ -417,7 +479,7 @@ mod tests {
             formats(),
             [
                 "svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff",
-                "gif", "bmp", "avif", "jxl", "heic", "psd", "qr"
+                "gif", "bmp", "avif", "jxl", "heic", "psd", "pnm", "tga", "qoi", "dds", "qr"
             ]
         );
     }
@@ -428,13 +490,13 @@ mod tests {
         assert_eq!(supports("svg", "emf"), Ok(true));
         assert_eq!(supports("qr", "svg"), Ok(true));
         assert_eq!(supports("png", "dib"), Ok(true));
-        // WMF is source-only: every other format converts from it, no pair
-        // targets it.
+        // WMF has both playback and a writer: every other format converts
+        // to and from it; only wmf -> wmf is unsupported.
         assert_eq!(supports("wmf", "svg"), Ok(true));
         assert_eq!(supports("wmf", "png"), Ok(true));
         assert_eq!(supports("wmf", "qr"), Ok(true));
-        assert_eq!(supports("svg", "wmf"), Ok(false));
-        assert_eq!(supports("qr", "wmf"), Ok(false));
+        assert_eq!(supports("svg", "wmf"), Ok(true));
+        assert_eq!(supports("qr", "wmf"), Ok(true));
         assert_eq!(supports("wmf", "wmf"), Ok(false));
         // Same-format pairs are never conversions.
         assert_eq!(supports("svg", "svg"), Ok(false));
@@ -450,8 +512,8 @@ mod tests {
         assert_eq!(supports("gif", "qr"), Ok(true));
         assert_eq!(supports("qr", "jpeg"), Ok(true));
         assert_eq!(supports("jpeg", "jpeg"), Ok(false));
-        assert_eq!(supports("jpeg", "wmf"), Ok(false));
-        assert_eq!(supports("bmp", "wmf"), Ok(false));
+        assert_eq!(supports("jpeg", "wmf"), Ok(true));
+        assert_eq!(supports("bmp", "wmf"), Ok(true));
         // The phase-2 raster codecs join every raster/vector/matrix pair.
         assert_eq!(supports("png", "avif"), Ok(true));
         assert_eq!(supports("avif", "png"), Ok(true));
@@ -460,8 +522,8 @@ mod tests {
         assert_eq!(supports("heic", "qr"), Ok(true));
         assert_eq!(supports("qr", "avif"), Ok(true));
         assert_eq!(supports("avif", "avif"), Ok(false));
-        assert_eq!(supports("jxl", "wmf"), Ok(false));
-        assert_eq!(supports("heic", "wmf"), Ok(false));
+        assert_eq!(supports("jxl", "wmf"), Ok(true));
+        assert_eq!(supports("heic", "wmf"), Ok(true));
         // PSD joins every raster/vector/matrix pair with a writer.
         assert_eq!(supports("psd", "png"), Ok(true));
         assert_eq!(supports("png", "psd"), Ok(true));
@@ -470,8 +532,25 @@ mod tests {
         assert_eq!(supports("psd", "qr"), Ok(true));
         assert_eq!(supports("qr", "psd"), Ok(true));
         assert_eq!(supports("psd", "psd"), Ok(false));
-        assert_eq!(supports("psd", "wmf"), Ok(false));
+        assert_eq!(supports("psd", "wmf"), Ok(true));
         assert_eq!(supports("wmf", "psd"), Ok(true));
+        // The phase-3 raster codecs (PNM, TGA, QOI, DDS) join every pair.
+        for (from, to) in [
+            ("pnm", "png"),
+            ("png", "pnm"),
+            ("tga", "jpeg"),
+            ("svg", "tga"),
+            ("qoi", "dds"),
+            ("qr", "qoi"),
+            ("dds", "svg"),
+        ] {
+            assert!(supports(from, to).unwrap_or(false), "{from} -> {to}");
+        }
+        for name in ["pnm", "tga", "qoi", "dds"] {
+            assert_eq!(supports(name, name), Ok(false), "{name} -> {name}");
+            assert_eq!(supports(name, "wmf"), Ok(true), "{name} -> wmf");
+            assert_eq!(supports("wmf", name), Ok(true), "wmf -> {name}");
+        }
         // Format names are matched case-insensitively.
         assert_eq!(supports("SVG", " PNG "), Ok(true));
         assert_eq!(supports("WMF", "svg"), Ok(true));
@@ -594,9 +673,110 @@ mod tests {
         assert!(raster.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
         assert!(raster.loss.faithful);
 
-        let unsupported = convert(&wmf, "svg", "wmf").expect_err("the hub has no WMF writer");
+        // WMF target: the hub's WMF writer encodes a placeable WMF.
+        let target = convert(SIMPLE_SVG.as_bytes(), "svg", "wmf").expect("svg -> wmf converts");
+        assert_eq!(&target.bytes[..4], &[0xD7, 0xCD, 0xC6, 0x9A]);
+        // wmf -> wmf stays unsupported.
+        let unsupported = convert(&wmf, "wmf", "wmf").expect_err("wmf -> wmf is unsupported");
         assert_eq!(unsupported.kind(), "unsupported");
         assert_eq!(unsupported.to_json()["to"], "wmf");
+        assert_eq!(unsupported.to_json()["from"], "wmf");
+    }
+
+    #[test]
+    fn convert_svg_to_pnm_tga_qoi_dds_and_back() {
+        for target in ["pnm", "tga", "qoi", "dds"] {
+            let output = convert(SIMPLE_SVG.as_bytes(), "svg", target)
+                .unwrap_or_else(|error| panic!("svg -> {target}: {error}"));
+            assert!(
+                !output.bytes.is_empty(),
+                "svg -> {target} produced no bytes"
+            );
+            assert!(
+                output.loss.faithful,
+                "svg -> {target} is lossless: {:?}",
+                output.loss
+            );
+            let png = convert(&output.bytes, target, "png")
+                .unwrap_or_else(|error| panic!("{target} -> png: {error}"));
+            assert!(png.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+            let svg = convert(&output.bytes, target, "svg")
+                .unwrap_or_else(|error| panic!("{target} -> svg: {error}"));
+            assert!(std::str::from_utf8(&svg.bytes)
+                .expect("SVG output is UTF-8")
+                .contains("<svg"));
+        }
+    }
+
+    #[test]
+    fn convert_with_options_applies_resize_and_background() {
+        let options = claricle::ConvertOptions {
+            resize: Some(claricle::ResizeOptions {
+                scale: Some(2.0),
+                ..claricle::ResizeOptions::default()
+            }),
+            background: Some([255, 255, 255, 255]),
+            ..claricle::ConvertOptions::default()
+        };
+        let output = convert_with_options(SIMPLE_SVG.as_bytes(), "svg", "png", &options)
+            .expect("svg -> png with options");
+        assert!(output.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        let width = u32::from_be_bytes(output.bytes[16..20].try_into().expect("IHDR width"));
+        let height = u32::from_be_bytes(output.bytes[20..24].try_into().expect("IHDR height"));
+        assert_eq!((width, height), (32, 32));
+        assert!(!output.loss.faithful);
+        assert!(output
+            .loss
+            .entries
+            .iter()
+            .any(|entry| entry.code == "precision_reduced"));
+
+        // Default options equal convert().
+        let default_output = convert_with_options(
+            SIMPLE_SVG.as_bytes(),
+            "svg",
+            "png",
+            &claricle::ConvertOptions::default(),
+        )
+        .expect("default options convert");
+        assert_eq!(
+            default_output,
+            convert(SIMPLE_SVG.as_bytes(), "svg", "png").unwrap()
+        );
+
+        // convert_page_with_options applies options to page 1 of a PDF.
+        let pdf = two_page_pdf();
+        let half = claricle::ConvertOptions {
+            resize: Some(claricle::ResizeOptions {
+                scale: Some(0.5),
+                ..claricle::ResizeOptions::default()
+            }),
+            ..claricle::ConvertOptions::default()
+        };
+        let page1 = convert_page_with_options(&pdf, "pdf", "png", 1, &half)
+            .expect("pdf page 1 -> png with resize");
+        let width = u32::from_be_bytes(page1.bytes[16..20].try_into().expect("IHDR width"));
+        let height = u32::from_be_bytes(page1.bytes[20..24].try_into().expect("IHDR height"));
+        assert_eq!((width, height), (50, 50));
+    }
+
+    #[test]
+    fn invalid_option_maps_to_invalid_option_kind_and_argument_error() {
+        let options = claricle::ConvertOptions {
+            resize: Some(claricle::ResizeOptions {
+                scale: Some(0.0),
+                ..claricle::ResizeOptions::default()
+            }),
+            ..claricle::ConvertOptions::default()
+        };
+        let error = convert_with_options(SIMPLE_SVG.as_bytes(), "svg", "png", &options)
+            .expect_err("zero scale is invalid");
+        assert_eq!(error.kind(), "invalid_option");
+        assert_eq!(error.class_name(), "ArgumentError");
+        let body = error.to_json();
+        assert_eq!(body["kind"], "invalid_option");
+        assert_eq!(body["class"], "ArgumentError");
+        assert!(body["detail"].is_string());
     }
 
     #[test]

@@ -27,25 +27,44 @@ works with `require` and with ES module `import` (no `init()` step):
 
 ```js
 // CommonJS
-const { convert, convertPage, supports, formats, conform, repair } = require("claricle");
+const {
+  convert, convertWithOptions, convertPage, convertPageWithOptions,
+  supports, formats, conform, repair,
+} = require("claricle");
 
 // ES modules (Node resolves the CommonJS entry and exposes its named exports)
-import { convert, convertPage, supports, formats, conform, repair } from "claricle";
+import {
+  convert, convertWithOptions, convertPage, convertPageWithOptions,
+  supports, formats, conform, repair,
+} from "claricle";
 ```
 
 ```js
-formats();                     // ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "avif", "jxl", "heic", "psd", "qr"]
+formats();                     // ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "avif", "jxl", "heic", "psd", "pnm", "tga", "qoi", "dds", "qr"]
 supports("svg", "png");        // true
 supports("png", "svg");        // true (raster -> vector tracing through the drawing model)
+supports("svg", "wmf");        // true (the hub's WMF writer)
 supports("svg", "svg");        // false (same format)
 
 const { bytes, loss } = convert(inputBytes, "svg", "png");
 // bytes: Uint8Array
 // loss:  { faithful: boolean, entries: [{ code, detail }] }
 
+const scaled = convertWithOptions(inputBytes, "svg", "png", {
+  resize: { scale: 2 },
+  background: [255, 255, 255, 255],
+});
+// scaled: { bytes: Uint8Array, loss: { faithful, entries } }
+// options (optional, default = convert): resize, color, tracing, background
+
 const second = convertPage(multiPagePdfBytes, "pdf", "svg", 1);
 // second.bytes: Uint8Array (the second page of the PDF)
 // second.loss:  { faithful: boolean, entries: [{ code, detail }] }
+
+const pagePng = convertPageWithOptions(multiPagePdfBytes, "pdf", "png", 1, {
+  resize: { width: 50 },
+});
+// pagePng: { bytes: Uint8Array, loss: { faithful, entries } }
 
 const report = conform(pdfBytes, "pdf", "pdfa4"); // diagnostics-v1 report object
 const structural = conform(pdfBytes, "pdf");      // lens's default profile
@@ -56,7 +75,8 @@ const fixed = repair(svgBytes, "svg");
 // fixed.changed: boolean
 ```
 
-`convert`, `convertPage`, `supports`, `conform`, `repair` and `formats` take
+`convert`, `convertWithOptions`, `convertPage`, `convertPageWithOptions`,
+`supports`, `conform`, `repair` and `formats` take
 and return
 JavaScript values directly: byte inputs are `Uint8Array`s (a Node `Buffer`
 works too) and converted/repaired bytes are returned as a `Uint8Array` — the
@@ -82,11 +102,11 @@ claricle-wasm/scripts/build-npm.sh --target bundler
 JS module — serve it with `application/wasm`):
 
 ```js
-import init, { convert, convertPage, supports, formats, conform, repair } from "./pkg-web/claricle_wasm.js";
+import init, { convert, convertWithOptions, convertPage, convertPageWithOptions, supports, formats, conform, repair } from "./pkg-web/claricle_wasm.js";
 
 await init();
 
-formats();                          // ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "avif", "jxl", "heic", "psd", "qr"]
+formats();                          // ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "avif", "jxl", "heic", "psd", "pnm", "tga", "qoi", "dds", "qr"]
 const { bytes, loss } = convert(inputBytes, "svg", "png");
 ```
 
@@ -95,7 +115,7 @@ const { bytes, loss } = convert(inputBytes, "svg", "png");
 imports, e.g. webpack 5; no explicit `init()` call):
 
 ```js
-import { convert, convertPage, supports, formats, conform, repair } from "./pkg-bundler/claricle_wasm.js";
+import { convert, convertWithOptions, convertPage, convertPageWithOptions, supports, formats, conform, repair } from "./pkg-bundler/claricle_wasm.js";
 ```
 
 Both browser targets produce the same JavaScript API as the Node.js build.
@@ -105,21 +125,55 @@ The `web` output is plain ES modules (`claricle_wasm.js` + `claricle_wasm_bg.was
 ## JavaScript API
 
 * `formats()` — the hub's format names in canonical order:
-  `["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "avif", "jxl", "heic", "psd", "qr"]`.
+  `["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "avif", "jxl", "heic", "psd", "pnm", "tga", "qoi", "dds", "qr"]`.
 * `supports(from, to)` — whether the hub converts that pair. Format names are
-  matched case-insensitively and ignore surrounding whitespace. 289 of the 324
-  distinct ordered pairs of the 18 formats are wired; same-format pairs and
-  every pair targeting `wmf` (the hub has no WMF writer) are `false`.
+  matched case-insensitively and ignore surrounding whitespace. 462 of the 484
+  distinct ordered pairs of the 22 formats are wired; only the same-format
+  pairs are `false` (`wmf` has both playback and a writer).
   An unknown format name throws `ArgumentError` (`kind: "invalid_format"`).
 * `convert(bytes, from, to)` — converts `bytes` through the hub and returns
   `{ bytes: Uint8Array, loss: { faithful, entries: [{ code, detail }] } }`.
   Format names are `svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`, `dib`, `jpeg`,
-  `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`, `heic`, `psd`, `qr`
-  (`ps` also reads EPS source; `wmf` is a source-only vector format). Every
-  supported pair either returns bytes with
+  `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`, `heic`, `psd`, `pnm`, `tga`,
+  `qoi`, `dds`, `qr` (`ps` also reads EPS source; `wmf` plays into the
+  drawing model and is a conversion target through the hub's WMF writer).
+  Every supported pair either returns bytes with
   a loss report or throws a loud `ProjectionError` carrying the loss report;
   same-format pairs throw `UnsupportedConversion`. PDF sources convert their
   first page by default (use `convertPage` to select another page).
+* `convertWithOptions(bytes, from, to, options?)` — the additive
+  option-carrying form of `convert`. `options` is a plain object (or
+  `undefined`/`null`, which equals `convert`):
+  * `resize`: `{ width?, height?, scale?, method? }` — resize the pixel
+    surface with `eikopixel::resample` (`method`: `nearest`, `bilinear`,
+    `bicubic` (default), `bicubic-smoother`, `bicubic-sharper`,
+    `bicubic-automatic`, `lanczos3`, `preserve-details`); give `scale` or
+    `width`/`height` (`width` or `height` alone preserves the aspect ratio);
+  * `color`: `{ intent?, black_point_compensation?, target? }` — colour
+    manage the pixel surface with `eikopixel-cms` (`intent`: `perceptual`,
+    `relative` (default), `saturation`, `absolute`; `target`: `srgb`
+    (default, converting to sRGB RGB-8) or a built-in profile id such as
+    `display-p3`, `adobe-rgb-compat`, `prophoto-compat`, `rec2020`,
+    `coated-cmyk`);
+  * `tracing`: `{ preset?, mode?, alpha_threshold?, simplify_tolerance?,
+    max_colors?, min_region_area?, colors?, color_detail?, threshold?,
+    noise?, paths?, corners?, snap_curves_to_lines?, shapes?, strokes?,
+    fills?, stroke_width?, ignore_white? }` — raster -> vector tracing
+    options mapped onto `eikogram::TracingOptions` (`preset`: `exact`,
+    `auto-color`, `high-fidelity-photo`, `low-fidelity-photo`,
+    `three-colors`, `six-colors`, `sixteen-colors`, `shades-of-gray`,
+    `black-and-white-logo`, `sketched-art`, `silhouettes`, `line-art`,
+    `technical-drawing`, `outline`, `flat-logo`; `mode`: `exact`,
+    `black-and-white`, `grayscale`, `color`);
+  * `background`: `[r, g, b, a]` straight-alpha RGBA-8 background colour
+    behind the rasterized drawing for vector -> raster conversions.
+
+  Resize and colour management apply to the pixel surface of raster lanes
+  (raster -> raster, raster -> vector, vector -> raster and the matrix
+  surface lane); tracing applies to raster -> vector; background to
+  vector -> raster. Option losses compose into the result's `loss` report;
+  an invalid option value throws `ArgumentError` with
+  `kind: "invalid_option"` and `detail`.
 * `convertPage(bytes, from, to, page)` — converts the selected page of a
   multi-page source, where `page` is a zero-based page index. `page = 0`
   returns the same result as `convert`; PDF sources select that page from the
@@ -128,6 +182,9 @@ The `web` output is plain ES modules (`claricle_wasm.js` + `claricle_wasm_bg.was
   `page-selection-unsupported` loss entry; a PDF page index past the last
   page throws `ProjectionError` with the `page-out-of-range` loss entry and
   produces no output bytes (invalid PDF bytes still throw `DecodeError`).
+* `convertPageWithOptions(bytes, from, to, page, options?)` — the
+  option-carrying form of `convertPage`; the same `options` object as
+  `convertWithOptions`, applied to the selected page's target lane.
 * `conform(bytes, format, profile?)` — runs the format's Rust conformance
   lens and returns the diagnostics-v1 report as a plain JS object (the
   canonical diagnostics-v1 JSON, parsed):
@@ -149,7 +206,8 @@ The `web` output is plain ES modules (`claricle_wasm.js` + `claricle_wasm_bg.was
     `disposition`, `citations`, `remediation`, `context`), and optional
     `conversion`/`coverage`. Omitting `profile` runs the lens's default
     profile. A format with no Rust lens (WMF, DIB, JPEG, WEBP, TIFF,
-    GIF, BMP, AVIF, JXL, HEIC, QR) throws `NoConformLens`; an undefined profile throws `UnknownProfile`; unparseable
+    GIF, BMP, AVIF, JXL, HEIC, PSD, PNM, TGA, QOI, DDS, QR) throws
+    `NoConformLens`; an undefined profile throws `UnknownProfile`; unparseable
     bytes throw `DecodeError`. For PostScript, grammar failures are findings in
     the returned report (`kind: "grammar"`, requirement
     `postscript.grammar.syntax`) rather than a thrown error. For SVG,
@@ -211,11 +269,13 @@ Common loss codes, by lane:
 | vector (`svg`, `emf`, `cgm`, `pdf`, `ps`) | `run-device-paint`, `cgm-lower-draw-field`, `cgm-lower-line-style`, `shape-approximated`, `paint-split`, `empty-paint`, `operator-unsupported`, `color-space-cmyk`, `fill-rule`, `page-multiple` |
 | page selection (`convertPage`) | `page-out-of-range`, `page-selection-unsupported` |
 | wmf source | `wmf-record-malformed`, `wmf-record-unsupported`, `wmf-escape-unsupported`, `wmf-version-unsupported`, `wmf-dib-version-unsupported`, `wmf-placeable-checksum-mismatch`, `wmf-map-mode-unsupported`, `wmf-scale-extent-invalid`, `wmf-object-invalid`, `wmf-object-table-full`, `wmf-stock-object-unknown`, `wmf-restore-dc-invalid`, `wmf-clip-exclude-unsupported`, `wmf-region-invert-unsupported`, `wmf-region-frame-unsupported`, `wmf-flood-fill-unsupported`, `wmf-raster-op-unsupported`, `wmf-bitmap-source-absent`, `wmf-bitmap-crop-unsupported`, `wmf-dib-unsupported`, `wmf-palette-missing`, `wmf-palette-not-selected`, `wmf-poly-invalid`, `wmf-text-glyph-index`, `wmf-text-charset-unsupported`, `wmf-text-spacing-ignored`, `wmf-text-options-unsupported`, `wmf-pen-style-unsupported`, `wmf-brush-style-unsupported`, `wmf-rop2-unsupported`, `wmf-poly-fill-mode-unsupported`, `wmf-layout-unsupported`, `wmf-playback` (`Error::Projection` on a whole-projection playback failure) |
+| wmf target | `wmf-lower-canvas`, `wmf-lower-coordinate`, `wmf-lower-transform`, `wmf-lower-clip`, `wmf-lower-state`, `wmf-lower-paint`, `wmf-lower-fill`, `wmf-lower-pattern`, `wmf-lower-opacity`, `wmf-lower-stroke`, `wmf-lower-dash`, `wmf-lower-text`, `wmf-lower-image`, `wmf-lower-path`, `wmf-lower-objects`, `wmf-write-bounds` (`Error::Projection` on a non-finite/non-positive canvas) |
 | matrix (`qr`) | `empty-matrix` |
-| vector -> raster (`svg`/`emf`/`cgm`/`pdf`/`ps`/`wmf` -> `png`/`dib`/`jpeg`/`webp`/`tiff`/`gif`/`bmp`/`avif`/`jxl`/`heic`/`psd`) | `text`, `image`, `pattern-fill`, `hatch-fill`, `clip-from-path` |
-| codec raster (`jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`, `heic` decode and encode) | `lossy_compression`, `alpha_dropped`, `chroma_subsampling`, `metadata_dropped`, `bit_depth_reduced`, `animation_first_frame_only`, `multi_page_first_page_only`, `associated_alpha`, `palette_quantisation`, `alpha_binarized`, `colorspace_converted`, `codec-loss` |
+| vector -> raster (`svg`/`emf`/`cgm`/`pdf`/`ps`/`wmf` -> `png`/`dib`/`jpeg`/`webp`/`tiff`/`gif`/`bmp`/`avif`/`jxl`/`heic`/`psd`/`pnm`/`tga`/`qoi`/`dds`) | `text`, `image`, `pattern-fill`, `hatch-fill`, `clip-from-path` |
+| codec raster (`jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`, `heic`, `pnm`, `tga`, `qoi`, `dds` decode and encode) | `lossy_compression`, `alpha_dropped`, `chroma_subsampling`, `metadata_dropped`, `bit_depth_reduced`, `animation_first_frame_only`, `multi_page_first_page_only`, `associated_alpha`, `palette_quantisation`, `alpha_binarized`, `colorspace_converted`, `precision_reduced`, `range_clamped`, `non_finite_values`, `mip_levels_dropped`, `codec-loss` |
 | PSD (`psd` decode/encode via `eikopixel-psd`) | `layers_flattened`, `layer_effects_dropped`, `no_real_merged_data`, `bit_depth_reduced`, `bit_depth_converted`, `colorspace_converted`, `alpha_dropped`, `decode_failed`, `unsupported_colorspace`, `unsupported_bit_depth`, `unsupported_dimensions`, `codec-loss` |
-| raster -> vector (tracing `png`/`dib`/`jpeg`/`webp`/`tiff`/`gif`/`bmp`/`avif`/`jxl`/`heic`/`psd` -> vector) | `partial-alpha`, `color-bands`, `small-region`, `polygon-limit`, `vertex-limit`, `color-space`, `empty-surface` |
+| raster -> vector (tracing `png`/`dib`/`jpeg`/`webp`/`tiff`/`gif`/`bmp`/`avif`/`jxl`/`heic`/`psd`/`pnm`/`tga`/`qoi`/`dds` -> vector, including `wmf`) | `partial-alpha`, `color-bands`, `small-region`, `polygon-limit`, `vertex-limit`, `color-space`, `empty-surface` |
+| options (`convertWithOptions`/`convertPageWithOptions`) | resize: `precision_reduced`, `layout_converted`, `range_clamped`; color: `profile_missing`, `profile_invalid`, `profile_unsupported`, `colorspace_converted`, `bit_depth_reduced`, `alpha_dropped`, `palette_expanded`; invalid option values throw `kind: "invalid_option"` (`detail`) |
 
 See the root `README.md` for the full per-format matrix and loss rules.
 
@@ -231,6 +291,7 @@ own properties:
 | `decode` | `DecodeError` | `format`, `detail` |
 | `projection` | `ProjectionError` | `loss` (`{ faithful, entries }`) |
 | `serialize` | `SerializeError` | `format`, `detail` |
+| `invalid_option` | `ArgumentError` | `detail` |
 | `no_conform_lens` | `NoConformLens` | `format` |
 | `unknown_profile` | `UnknownProfile` | `format`, `profile` |
 | `no_repair` | `NoRepair` | `format` |
@@ -262,7 +323,9 @@ model and projection (`eikogram-svg`, `eikogram-emf` EMF and WMF,
 `eikogram-cgm`, `eikogram-pdf`, `eikogram-ps`, `eikopixel-png`,
 `eikopixel-dib`, `eikopixel-jpeg`, `eikopixel-webp`, `eikopixel-tiff`,
 `eikopixel-gif`, `eikopixel-bmp`, `eikopixel-avif`, `eikopixel-jxl`,
-`eikopixel-heic`, `eikopixel-psd`, `eikomatrix-qr`), the rasterization and
+`eikopixel-heic`, `eikopixel-psd`, `eikopixel-pnm`, `eikopixel-tga`,
+`eikopixel-qoi`, `eikopixel-dds`, `eikopixel-cms`, `eikopixel-caps`,
+`eikomatrix-qr`), the rasterization and
 tracing lanes, and the PDF/CGM/PostScript/SVG/PNG/EMF conformance lenses. There is no per-format tree
 shaking: `claricle_wasm_bg.wasm` is the full hub.
 
@@ -289,20 +352,23 @@ fetches it asynchronously in `init()`.
 ## Crate layout
 
 * `src/api.rs` — the pure-Rust hub surface (`formats`, `supports`,
-  `convert`, `convert_page`, `conform`, `repair`, `LossView`, `WasmError`),
+  `convert`, `convert_with_options`, `convert_page`,
+  `convert_page_with_options`, `conform`, `repair`, `LossView`, `WasmError`),
   unit-tested natively.
-* `src/wasm.rs` — the wasm-bindgen exports (`convert`, `convertPage`,
-  `supports`, `formats`, `conform`, `repair`), mapping `api` results onto JS
-  values and errors.
+* `src/wasm.rs` — the wasm-bindgen exports (`convert`, `convertWithOptions`,
+  `convertPage`, `convertPageWithOptions`, `supports`, `formats`, `conform`,
+  `repair`), mapping `api` results onto JS values and errors.
 * `package.json` — the npm package manifest (version 0.1.0, matching the
   crate; BSD-2-Clause).
 * `scripts/build-npm.sh` — the reproducible package builder (cargo build ->
   wasm-bindgen -> optional wasm-opt -> copy `package.json`/`README.md`/`LICENSE`).
 * `js/smoke.mjs` — the Node smoke test of the built package: formats,
-  supports, the raster and tracing lanes, PNG <-> DIB, SVG -> EMF, PDF/PS/EPS,
-  WMF and CGM sources, multi-page PDF `convertPage` selection, the QR lane,
+  supports, the raster and tracing lanes, PNG <-> DIB, the PNM/TGA/QOI/DDS
+  codecs, SVG -> EMF and SVG -> WMF, PDF/PS/EPS, WMF and CGM sources,
+  multi-page PDF `convertPage`/`convertPageWithOptions` selection,
+  `convertWithOptions` (resize, background, tracing preset), the QR lane,
   conformance (PDF/CGM/PostScript/SVG/PNG/EMF), loss reports, the error
-  mapping and every pair of the 18x18 conversion matrix.
+  mapping and every pair of the 22x22 conversion matrix.
 
 The crate is `crate-type = ["cdylib", "rlib"]` so the same source builds for
 `wasm32-unknown-unknown` and runs natively under `cargo test`.
@@ -333,7 +399,7 @@ Build requirements and notes:
   match and stops with the install command if it differs:
   `cargo install wasm-bindgen-cli --version 0.2.132 --locked` (or point
   `WASM_BINDGEN` at a matching binary);
-* `eikogram-emf` pulls `libz-sys`, whose build script compiles zlib C for the
+* `eikogram-emf` 0.1.2 pulls `libz-sys`, whose build script compiles zlib C for the
   wasm target. It needs a wasm32-capable C compiler; Apple clang has no
   WebAssembly backend. The build script probes `/opt/homebrew/opt/llvm/bin/clang`
   and `clang` on `PATH` and exports `CC_wasm32_unknown_unknown` /

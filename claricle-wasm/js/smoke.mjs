@@ -4,13 +4,15 @@
 // Loads the built package (claricle-wasm/pkg by default, or the path given as
 // the first argument / in CLARICLE_WASM_PKG) and exercises the hub on wasm32:
 // the format catalog and the full supports matrix, the raster lane
-// (SVG <-> PNG, PNG <-> DIB, and the JPEG/WebP/TIFF/GIF/BMP/AVIF/JPEG XL/HEIC
-// codecs), the vector lane (EMF, PDF, PS/EPS, WMF, CGM), multi-page PDF page
-// selection through convertPage, the
+// (SVG <-> PNG, PNG <-> DIB, and the JPEG/WebP/TIFF/GIF/BMP/AVIF/JPEG XL/HEIC/
+// PNM/TGA/QOI/DDS codecs), the vector lane (EMF, PDF, PS/EPS, WMF playback
+// and WMF writer, CGM), multi-page PDF page selection through convertPage,
+// the additive ConvertOptions through convertWithOptions/convertPageWithOptions
+// (resize, colour management, tracing preset/mode, background), the
 // raster -> vector tracing lane, the QR lane, the conformance lenses
-// (PDF/CGM/PostScript/SVG/PNG/EMF), the loss-report shape and the structured error mapping. Every supported pair in
-// the 18x18 matrix is converted (either bytes + loss or a loud projection
-// refusal).
+// (PDF/CGM/PostScript/SVG/PNG/EMF), the loss-report shape and the structured
+// error mapping. Every supported pair in the 22x22 matrix is converted (either
+// bytes + loss or a loud projection refusal).
 //
 // Prints one PASS/FAIL line per check and exits non-zero when any check
 // fails. Build the package first:
@@ -44,15 +46,32 @@ try {
   entry = resolveEntry(packageArg);
   const loaded = await import(pathToFileURL(entry).href);
   api = loaded && typeof loaded.convert === "function" ? loaded : loaded.default;
-  if (!api || typeof api.convert !== "function" || typeof api.convertPage !== "function") {
-    throw new Error(`${entry} does not export convert/convertPage/supports/formats/conform/repair`);
+  if (
+    !api ||
+    typeof api.convert !== "function" ||
+    typeof api.convertPage !== "function" ||
+    typeof api.convertWithOptions !== "function" ||
+    typeof api.convertPageWithOptions !== "function"
+  ) {
+    throw new Error(
+      `${entry} does not export convert/convertPage/convertWithOptions/convertPageWithOptions/supports/formats/conform/repair`,
+    );
   }
 } catch (error) {
   console.log(`FAIL load package ${packageArg}: ${error && error.message ? error.message : error}`);
   process.exit(1);
 }
 
-const { convert, convertPage, supports, formats, conform, repair } = api;
+const {
+  convert,
+  convertPage,
+  convertWithOptions,
+  convertPageWithOptions,
+  supports,
+  formats,
+  conform,
+  repair,
+} = api;
 
 let passed = 0;
 let failed = 0;
@@ -331,6 +350,10 @@ try {
   const jxl = convert(png, "png", "jxl").bytes;
   const heic = convert(png, "png", "heic").bytes;
   const psd = convert(png, "png", "psd").bytes;
+  const pnm = convert(png, "png", "pnm").bytes;
+  const tga = convert(png, "png", "tga").bytes;
+  const qoi = convert(png, "png", "qoi").bytes;
+  const dds = convert(png, "png", "dds").bytes;
   const pdf = convert(cgm, "cgm", "pdf").bytes;
   fixture = {
     svg,
@@ -350,6 +373,10 @@ try {
     jxl,
     heic,
     psd,
+    pnm,
+    tga,
+    qoi,
+    dds,
     qr: QR_PNG,
   };
   record(
@@ -390,6 +417,10 @@ check("formats returns the hub formats in canonical order", () => {
     "jxl",
     "heic",
     "psd",
+    "pnm",
+    "tga",
+    "qoi",
+    "dds",
     "qr",
   ];
   must(
@@ -399,21 +430,21 @@ check("formats returns the hub formats in canonical order", () => {
   return got.join(",");
 });
 
-check("supports answers the full 18x18 matrix", () => {
+check("supports answers the full 22x22 matrix", () => {
   const names = formats();
   let supported = 0;
   let unsupported = 0;
   for (const from of names) {
     for (const to of names) {
-      const expected = from !== to && to !== "wmf";
+      const expected = from !== to;
       const got = supports(from, to);
       must(got === expected, `supports(${from}, ${to}) = ${got}, expected ${expected}`);
       if (got) supported += 1;
       else unsupported += 1;
     }
   }
-  must(supported === 289, `expected 289 supported pairs, got ${supported}`);
-  must(unsupported === 35, `expected 35 unsupported pairs, got ${unsupported}`);
+  must(supported === 462, `expected 462 supported pairs, got ${supported}`);
+  must(unsupported === 22, `expected 22 unsupported pairs, got ${unsupported}`);
   must(supports("SVG", " PNG ") === true, "format names must match case-insensitively");
   must(supports("png", "svg") === true, "raster -> vector tracing must be wired");
   must(supports("png", "dib") === true, "png -> dib must be wired");
@@ -431,8 +462,8 @@ check("supports answers the full 18x18 matrix", () => {
   must(supports("heic", "qr") === true, "heic -> qr must be wired");
   must(supports("qr", "avif") === true, "qr -> avif must be wired");
   must(supports("avif", "avif") === false, "same-format avif must be unsupported");
-  must(supports("jxl", "wmf") === false, "jxl -> wmf must be unsupported");
-  must(supports("heic", "wmf") === false, "heic -> wmf must be unsupported");
+  must(supports("jxl", "wmf") === true, "jxl -> wmf must be wired (WMF writer)");
+  must(supports("heic", "wmf") === true, "heic -> wmf must be wired (WMF writer)");
   must(supports("psd", "png") === true, "psd -> png must be wired");
   must(supports("png", "psd") === true, "png -> psd must be wired");
   must(supports("psd", "svg") === true, "psd -> svg tracing must be wired");
@@ -440,9 +471,21 @@ check("supports answers the full 18x18 matrix", () => {
   must(supports("psd", "qr") === true, "psd -> qr must be wired");
   must(supports("qr", "psd") === true, "qr -> psd must be wired");
   must(supports("psd", "psd") === false, "same-format psd must be unsupported");
-  must(supports("psd", "wmf") === false, "psd -> wmf must be unsupported");
+  must(supports("psd", "wmf") === true, "psd -> wmf must be wired (WMF writer)");
   must(supports("wmf", "svg") === true, "wmf -> svg must be wired");
-  must(supports("svg", "wmf") === false, "wmf must be source-only (no WMF writer)");
+  must(supports("svg", "wmf") === true, "svg -> wmf must be wired (WMF writer)");
+  must(supports("wmf", "wmf") === false, "same-format wmf must be unsupported");
+  for (const format of ["pnm", "tga", "qoi", "dds"]) {
+    must(supports("png", format) === true, `png -> ${format} must be wired`);
+    must(supports(format, "png") === true, `${format} -> png must be wired`);
+    must(supports(format, "svg") === true, `${format} -> svg tracing must be wired`);
+    must(supports("svg", format) === true, `svg -> ${format} rasterization must be wired`);
+    must(supports(format, "qr") === true, `${format} -> qr must be wired`);
+    must(supports("qr", format) === true, `qr -> ${format} must be wired`);
+    must(supports(format, format) === false, `same-format ${format} must be unsupported`);
+    must(supports(format, "wmf") === true, `${format} -> wmf must be wired`);
+    must(supports("wmf", format) === true, `wmf -> ${format} must be wired`);
+  }
   return `${supported} supported, ${unsupported} unsupported`;
 });
 
@@ -476,6 +519,27 @@ check("svg -> webp/tiff/gif/bmp are faithful and decode back to png", () => {
     must(startsWithBytes(png.bytes, PNG_SIGNATURE), `${format} -> png missing PNG signature`);
     assertLossShape(png.loss, `${format} -> png`);
     must(png.loss.faithful === true, `${format} -> png is not faithful: ${JSON.stringify(png.loss)}`);
+  }
+  return "4 lossless codecs round-tripped";
+});
+
+check("svg -> pnm/tga/qoi/dds are lossless and decode back to png", () => {
+  for (const format of ["pnm", "tga", "qoi", "dds"]) {
+    const encoded = convert(fixture.svg, "svg", format);
+    assertLossShape(encoded.loss, `svg -> ${format}`);
+    must(
+      encoded.loss.faithful === true,
+      `svg -> ${format} is not faithful: ${JSON.stringify(encoded.loss)}`,
+    );
+    const png = convert(encoded.bytes, format, "png");
+    must(startsWithBytes(png.bytes, PNG_SIGNATURE), `${format} -> png missing PNG signature`);
+    assertLossShape(png.loss, `${format} -> png`);
+    must(
+      png.loss.faithful === true,
+      `${format} -> png is not faithful: ${JSON.stringify(png.loss)}`,
+    );
+    const svg = convert(encoded.bytes, format, "svg");
+    must(new TextDecoder().decode(svg.bytes).includes("<svg"), `${format} -> svg is not SVG`);
   }
   return "4 lossless codecs round-tripped";
 });
@@ -701,6 +765,69 @@ check("wmf -> png rasterizes a WMF metafile", () => {
   assertLossShape(result.loss, "wmf -> png");
   must(result.loss.faithful === true, `wmf -> png is not faithful: ${JSON.stringify(result.loss)}`);
   return `${result.bytes.length} bytes, ${size.width}x${size.height}`;
+});
+
+check("svg -> wmf encodes a placeable WMF and wmf -> wmf stays unsupported", () => {
+  const result = convert(fixture.svg, "svg", "wmf");
+  assertLossShape(result.loss, "svg -> wmf");
+  must(result.bytes.length > 22, "WMF output is too short");
+  must(
+    result.bytes[0] === 0xd7 &&
+      result.bytes[1] === 0xcd &&
+      result.bytes[2] === 0xc6 &&
+      result.bytes[3] === 0x9a,
+    "missing placeable WMF key",
+  );
+  expectError(
+    () => convert(fixture.wmf, "wmf", "wmf"),
+    { name: "UnsupportedConversion", kind: "unsupported", class: "UnsupportedConversion", from: "wmf", to: "wmf" },
+    "wmf -> wmf",
+  );
+  return `${result.bytes.length} bytes, faithful=${result.loss.faithful}`;
+});
+
+check("convertWithOptions resizes and sets the rasterization background", () => {
+  const resized = convertWithOptions(fixture.svg, "svg", "png", {
+    resize: { scale: 2 },
+    background: [255, 255, 255, 255],
+  });
+  assertLossShape(resized.loss, "convertWithOptions svg -> png");
+  must(startsWithBytes(resized.bytes, PNG_SIGNATURE), "missing PNG signature");
+  const size = pngSize(resized.bytes);
+  must(size.width === 20 && size.height === 20, `got ${size.width}x${size.height}`);
+  must(
+    resized.loss.entries.some((entry) => entry.code === "precision_reduced"),
+    `expected precision_reduced, got ${JSON.stringify(resized.loss.entries)}`,
+  );
+  const plain = convert(fixture.svg, "svg", "png");
+  must(!bytesEqual(resized.bytes, plain.bytes), "options must change the output");
+  const withDefault = convertWithOptions(fixture.svg, "svg", "png", {});
+  must(bytesEqual(withDefault.bytes, plain.bytes), "{} options must equal convert()");
+  const traced = convertWithOptions(fixture.png, "png", "svg", {
+    tracing: { mode: "black-and-white" },
+  });
+  must(new TextDecoder().decode(traced.bytes).includes("<svg"), "tracing preset output is not SVG");
+  expectError(
+    () => convertWithOptions(fixture.svg, "svg", "png", { resize: { scale: 0 } }),
+    { name: "ArgumentError", kind: "invalid_option", class: "ArgumentError" },
+    "convertWithOptions invalid scale",
+  );
+  return `${resized.bytes.length} bytes, ${size.width}x${size.height}`;
+});
+
+check("convertPageWithOptions applies options to the selected PDF page", () => {
+  const pdf = twoPagePdf();
+  const styled = convertPageWithOptions(pdf, "pdf", "png", 1, { resize: { scale: 0.5 } });
+  assertLossShape(styled.loss, "convertPageWithOptions pdf -> png page 1");
+  const size = pngSize(styled.bytes);
+  must(size.width === 50 && size.height === 50, `got ${size.width}x${size.height}`);
+  const page0 = convertPageWithOptions(pdf, "pdf", "svg", 0, {});
+  const page0Default = convertPage(pdf, "pdf", "svg", 0);
+  must(bytesEqual(page0.bytes, page0Default.bytes), "page 0 with {} equals convertPage");
+  const page1Default = convertPageWithOptions(pdf, "pdf", "svg", 1, {});
+  const page1Plain = convertPage(pdf, "pdf", "svg", 1);
+  must(bytesEqual(page1Default.bytes, page1Plain.bytes), "page 1 with {} equals convertPage");
+  return `${styled.bytes.length} bytes, ${size.width}x${size.height}`;
 });
 
 check("qr -> svg projects the QR symbol", () => {
@@ -1128,10 +1255,9 @@ check("repair on malformed SVG throws DecodeError", () => {
 });
 
 // ---------------------------------------------------------------------------
-// The full 18x18 conversion matrix: every supported pair must either convert
+// The full 22x22 conversion matrix: every supported pair must either convert
 // (bytes + loss report) or refuse loudly (Error::Projection with a loud
-// loss); every same-format pair and every pair targeting the source-only wmf
-// must answer UnsupportedConversion.
+// loss); every same-format pair must answer UnsupportedConversion.
 // ---------------------------------------------------------------------------
 
 const names = formats();
@@ -1142,7 +1268,7 @@ let unsupportedRefusals = 0;
 for (const from of names) {
   for (const to of names) {
     const label = `matrix ${from} -> ${to}`;
-    if (from === to || to === "wmf") {
+    if (from === to) {
       try {
         expectError(
           () => convert(fixture[from], from, to),

@@ -1,16 +1,21 @@
 //! The hub's conversion entry point: the vector matrix through the Eikogram
-//! Drawing Model (SVG, EMF, CGM, PDF, PS, and source-only WMF playback), the
+//! Drawing Model (SVG, EMF, CGM, PDF, PS and WMF playback/writer), the
 //! raster lane through the `eikopixel` pixel surface (PNG, DIB, JPEG, WebP,
-//! TIFF, GIF, BMP, AVIF, JPEG XL, HEIC, PSD), the raster -> vector tracing lane
-//! through `eikogram::tracing`, the QR lane through the `eikomatrix`
-//! matrix-symbol super-model, and the clear unsupported-pair errors.
+//! TIFF, GIF, BMP, AVIF, JPEG XL, HEIC, PSD, PNM, TGA, QOI, DDS), the
+//! raster -> vector tracing lane through `eikogram::tracing`, the QR lane
+//! through the `eikomatrix` matrix-symbol super-model, the additive
+//! `ConvertOptions` lanes, and the clear unsupported-pair errors.
 
-use claricle::{convert, convert_page, supports, Error, Format, LossReport};
+use claricle::{
+    convert, convert_page, convert_page_with_options, convert_with_options, supports, ColorIntent,
+    ColorOptions, ConvertOptions, Error, Format, LossReport, ResizeMethod, ResizeOptions,
+    TraceOptions,
+};
 use eikomatrix_qr::{encode, from_surface, PngOptions, QrMatrix};
 use eikopixel_01::ToSurface;
 
 /// Every raster format the hub wires through the surface lane.
-const RASTERS: [Format; 11] = [
+const RASTERS: [Format; 15] = [
     Format::Png,
     Format::Dib,
     Format::Jpeg,
@@ -22,6 +27,10 @@ const RASTERS: [Format; 11] = [
     Format::Jxl,
     Format::Heic,
     Format::Psd,
+    Format::Pnm,
+    Format::Tga,
+    Format::Qoi,
+    Format::Dds,
 ];
 
 const SIMPLE_SVG: &str = concat!(
@@ -480,6 +489,11 @@ fn pdf_page_selection_composes_every_vector_and_raster_target_lane() {
         Format::Jxl,
         Format::Heic,
         Format::Psd,
+        Format::Pnm,
+        Format::Tga,
+        Format::Qoi,
+        Format::Dds,
+        Format::Wmf,
     ] {
         let (default_bytes, default_loss) = convert(&pdf, Format::Pdf, target)
             .unwrap_or_else(|error| panic!("pdf -> {target}: {error}"));
@@ -696,7 +710,8 @@ fn pdf_page_selection_errors_keep_the_existing_decode_and_unsupported_mappings()
             "{error:?}"
         );
     }
-    // Same-format and source-only-target pairs stay unsupported.
+    // Same-format pairs stay unsupported; a WMF target now converts through
+    // the WMF writer.
     let pdf = two_page_pdf();
     assert_eq!(
         convert_page(&pdf, Format::Pdf, Format::Pdf, 1),
@@ -705,13 +720,9 @@ fn pdf_page_selection_errors_keep_the_existing_decode_and_unsupported_mappings()
             to: Format::Pdf
         })
     );
-    assert_eq!(
-        convert_page(&pdf, Format::Pdf, Format::Wmf, 1),
-        Err(Error::Unsupported {
-            from: Format::Pdf,
-            to: Format::Wmf
-        })
-    );
+    let (wmf, _) =
+        convert_page(&pdf, Format::Pdf, Format::Wmf, 1).expect("PDF page 1 -> WMF converts");
+    assert_eq!(&wmf[..4], &[0xD7, 0xCD, 0xC6, 0x9A], "placeable WMF key");
 }
 
 #[test]
@@ -1187,7 +1198,7 @@ fn qr_and_postscript_pairs_are_wired_through_the_drawing_model() {
 }
 
 // ---------------------------------------------------------------------------
-// The WMF lane (Format::Wmf): source-only WMF playback through eikogram-emf.
+// The WMF lane (Format::Wmf): WMF playback and writer through eikogram-emf.
 // ---------------------------------------------------------------------------
 
 #[test]
@@ -1289,11 +1300,11 @@ fn wmf_playback_failures_map_to_projection_and_decode_errors() {
 }
 
 #[test]
-fn wmf_is_a_source_only_vector_format() {
+fn wmf_is_a_vector_format_with_playback_and_a_writer() {
     let wmf = wmf_rect_fixture();
     assert!(Format::Wmf.is_vector());
     assert!(Format::Wmf.has_drawing_projection());
-    assert!(!Format::Wmf.has_writer());
+    assert!(Format::Wmf.has_writer());
     assert!(!Format::Wmf.has_conform_lens());
     for from in [
         Format::Svg,
@@ -1303,16 +1314,26 @@ fn wmf_is_a_source_only_vector_format() {
         Format::Ps,
         Format::Png,
         Format::Dib,
+        Format::Jpeg,
+        Format::Webp,
+        Format::Tiff,
+        Format::Gif,
+        Format::Bmp,
+        Format::Avif,
+        Format::Jxl,
+        Format::Heic,
+        Format::Psd,
+        Format::Pnm,
+        Format::Tga,
+        Format::Qoi,
+        Format::Dds,
         Format::Qr,
     ] {
-        assert!(!supports(from, Format::Wmf), "{from} -> wmf");
-        let error = convert(&[], from, Format::Wmf).expect_err("the hub has no WMF writer");
-        assert_eq!(
-            error,
-            Error::Unsupported {
-                from,
-                to: Format::Wmf
-            }
+        assert!(supports(from, Format::Wmf), "{from} -> wmf");
+        let result = convert(&[], from, Format::Wmf);
+        assert!(
+            !matches!(result, Err(Error::Unsupported { .. })),
+            "{from} -> wmf must not be unsupported: {result:?}"
         );
     }
     for to in [
@@ -1340,6 +1361,53 @@ fn wmf_is_a_source_only_vector_format() {
     // refuses a non-symbol drawing loudly.
     let error = convert(&wmf, Format::Wmf, Format::Qr).expect_err("a plain WMF is not QR");
     loud_loss(error, "empty-matrix");
+}
+
+#[test]
+fn wmf_target_encodes_placeable_wmf_from_every_vector_lane() {
+    // CGM polygon -> WMF: a placeable WMF the hub's WMF parser accepts.
+    let cgm = cgm_fill_fixture();
+    let (wmf, report) = convert(&cgm, Format::Cgm, Format::Wmf).expect("CGM -> WMF converts");
+    assert_eq!(&wmf[..4], &[0xD7, 0xCD, 0xC6, 0x9A], "placeable WMF key");
+    let parsed =
+        eikogram_emf::wmf::parse(&wmf, &eikogram_emf::ParseLimits::default()).expect("WMF parses");
+    let (drawing, playback_loss) =
+        eikogram_emf::eikogram::wmf::playback(&parsed).expect("WMF plays back");
+    assert!(!drawing.items.is_empty(), "playback yields a drawing");
+    let _ = (report, playback_loss);
+
+    let (svg, _) = convert(&wmf, Format::Wmf, Format::Svg).expect("WMF -> SVG converts");
+    let svg = String::from_utf8(svg).expect("SVG output is UTF-8");
+    assert!(svg.contains("<svg"), "{svg}");
+
+    // SVG -> WMF reports the WMF lowering losses in the LossReport while
+    // still returning bytes.
+    let (svg_wmf, svg_report) =
+        convert(SIMPLE_SVG.as_bytes(), Format::Svg, Format::Wmf).expect("SVG -> WMF converts");
+    assert_eq!(&svg_wmf[..4], &[0xD7, 0xCD, 0xC6, 0x9A]);
+    if !svg_report.is_faithful() {
+        assert!(
+            svg_report
+                .entries()
+                .iter()
+                .any(|entry| entry.code.starts_with("wmf-lower-")),
+            "expected wmf-lower-* loss codes, got {svg_report}"
+        );
+    }
+
+    // Raster -> WMF traces the raster to a drawing and lowers it.
+    let (png_wmf, _png_report) =
+        convert(&rect_png(), Format::Png, Format::Wmf).expect("PNG -> WMF converts");
+    assert_eq!(&png_wmf[..4], &[0xD7, 0xCD, 0xC6, 0x9A]);
+
+    // QR -> WMF projects the symbol drawing into the WMF target.
+    let (_matrix, qr_bytes) = qr_fixture();
+    let (qr_wmf, _qr_report) = convert(&qr_bytes, Format::Qr, Format::Wmf).expect("QR -> WMF");
+    assert_eq!(&qr_wmf[..4], &[0xD7, 0xCD, 0xC6, 0x9A]);
+
+    // Same-format WMF stays unsupported.
+    let error = convert(&wmf, Format::Wmf, Format::Wmf).expect_err("wmf -> wmf");
+    assert!(matches!(error, Error::Unsupported { .. }), "{error:?}");
 }
 
 // ---------------------------------------------------------------------------
@@ -1528,6 +1596,14 @@ fn rect_codec(format: Format) -> Vec<u8> {
             .map_err(|error| error.to_string()),
         Format::Heic => eikopixel_heic::encode(&surface, &eikopixel_heic::EncodeOptions::default())
             .map_err(|error| error.to_string()),
+        Format::Pnm => eikopixel_pnm::encode(&surface, &eikopixel_pnm::EncodeOptions::default())
+            .map_err(|error| error.to_string()),
+        Format::Tga => eikopixel_tga::encode(&surface, &eikopixel_tga::EncodeOptions::default())
+            .map_err(|error| error.to_string()),
+        Format::Qoi => eikopixel_qoi::encode(&surface, &eikopixel_qoi::EncodeOptions::default())
+            .map_err(|error| error.to_string()),
+        Format::Dds => eikopixel_dds::encode(&surface, &eikopixel_dds::EncodeOptions::default())
+            .map_err(|error| error.to_string()),
         other => panic!("{other} is not a raster codec format"),
     };
     let (bytes, _report) =
@@ -1546,6 +1622,10 @@ fn decode_codec_surface(bytes: &[u8], format: Format) -> eikopixel::Surface {
         Format::Avif => eikopixel_avif::decode(bytes).map_err(|error| error.to_string()),
         Format::Jxl => eikopixel_jxl::decode(bytes).map_err(|error| error.to_string()),
         Format::Heic => eikopixel_heic::decode(bytes).map_err(|error| error.to_string()),
+        Format::Pnm => eikopixel_pnm::decode(bytes).map_err(|error| error.to_string()),
+        Format::Tga => eikopixel_tga::decode(bytes).map_err(|error| error.to_string()),
+        Format::Qoi => eikopixel_qoi::decode(bytes).map_err(|error| error.to_string()),
+        Format::Dds => eikopixel_dds::decode(bytes).map_err(|error| error.to_string()),
         other => panic!("{other} is not a raster codec format"),
     };
     decoded
@@ -1567,12 +1647,21 @@ fn codec_pixel(surface: &eikopixel::Surface, x: u32, y: u32) -> [u8; 4] {
     }
 }
 
-/// Whether a codec crate's default encode is lossless (WebP, TIFF, GIF, BMP
-/// and JPEG XL's default distance-0 Modular coder).
+/// Whether a codec crate's default encode is lossless (WebP, TIFF, GIF, BMP,
+/// JPEG XL's default distance-0 Modular coder, and the Netpbm binary,
+/// RLE TGA, QOI and uncompressed DDS defaults).
 fn default_codec_is_lossless(format: Format) -> bool {
     matches!(
         format,
-        Format::Webp | Format::Tiff | Format::Gif | Format::Bmp | Format::Jxl
+        Format::Webp
+            | Format::Tiff
+            | Format::Gif
+            | Format::Bmp
+            | Format::Jxl
+            | Format::Pnm
+            | Format::Tga
+            | Format::Qoi
+            | Format::Dds
     )
 }
 
@@ -1588,6 +1677,10 @@ fn codec_rasters_decode_and_encode_through_the_pixel_surface() {
         Format::Avif,
         Format::Jxl,
         Format::Heic,
+        Format::Pnm,
+        Format::Tga,
+        Format::Qoi,
+        Format::Dds,
     ] {
         // PNG -> codec: JPEG, AVIF and HEIC are loud (lossy compression;
         // JPEG also drops alpha and subsamples chroma, HEIC subsamples
@@ -1693,6 +1786,10 @@ fn vector_sources_rasterize_to_every_codec_target() {
         Format::Avif,
         Format::Jxl,
         Format::Heic,
+        Format::Pnm,
+        Format::Tga,
+        Format::Qoi,
+        Format::Dds,
     ] {
         let (bytes, report) = convert(SIMPLE_SVG.as_bytes(), Format::Svg, target)
             .unwrap_or_else(|error| panic!("SVG -> {target}: {error}"));
@@ -1742,6 +1839,10 @@ fn new_raster_sources_trace_to_vector_targets() {
         Format::Avif,
         Format::Jxl,
         Format::Heic,
+        Format::Pnm,
+        Format::Tga,
+        Format::Qoi,
+        Format::Dds,
     ] {
         let source = rect_codec(format);
         for target in [
@@ -1978,6 +2079,10 @@ fn same_format_pairs_answer_a_clear_error() {
         (Format::Jxl, Format::Jxl),
         (Format::Heic, Format::Heic),
         (Format::Psd, Format::Psd),
+        (Format::Pnm, Format::Pnm),
+        (Format::Tga, Format::Tga),
+        (Format::Qoi, Format::Qoi),
+        (Format::Dds, Format::Dds),
         (Format::Qr, Format::Qr),
     ] {
         let error = convert(b"", from, to).expect_err("unsupported pair");
@@ -2025,12 +2130,16 @@ fn format_names_are_stable() {
     assert_eq!(Format::Jxl.name(), "jxl");
     assert_eq!(Format::Heic.name(), "heic");
     assert_eq!(Format::Psd.name(), "psd");
+    assert_eq!(Format::Pnm.name(), "pnm");
+    assert_eq!(Format::Tga.name(), "tga");
+    assert_eq!(Format::Qoi.name(), "qoi");
+    assert_eq!(Format::Dds.name(), "dds");
     assert_eq!(Format::Qr.name(), "qr");
     assert!(Format::Cgm.is_vector());
     assert!(Format::Ps.is_vector());
     assert!(Format::Wmf.is_vector());
     assert!(Format::Wmf.has_drawing_projection());
-    assert!(!Format::Wmf.has_writer());
+    assert!(Format::Wmf.has_writer());
     assert!(Format::Ps.has_conform_lens());
     assert!(!Format::Wmf.has_conform_lens());
     assert!(Format::Png.is_raster());
@@ -2045,6 +2154,10 @@ fn format_names_are_stable() {
         Format::Jxl,
         Format::Heic,
         Format::Psd,
+        Format::Pnm,
+        Format::Tga,
+        Format::Qoi,
+        Format::Dds,
     ] {
         assert!(format.is_raster(), "{format} is raster");
         assert!(
@@ -2165,6 +2278,10 @@ fn invalid_source_bytes_answer_a_decode_error() {
         (Format::Avif, Format::Png),
         (Format::Jxl, Format::Png),
         (Format::Heic, Format::Png),
+        (Format::Pnm, Format::Png),
+        (Format::Tga, Format::Png),
+        (Format::Qoi, Format::Png),
+        (Format::Dds, Format::Png),
     ] {
         let error =
             convert(b"not a raster codec stream", from, to).expect_err("garbage codec input");
@@ -2252,6 +2369,10 @@ fn qr_bytes_round_trip_through_the_new_raster_codecs() {
         Format::Gif,
         Format::Bmp,
         Format::Jxl,
+        Format::Pnm,
+        Format::Tga,
+        Format::Qoi,
+        Format::Dds,
     ] {
         let (encoded, report) = convert(&qr_bytes, Format::Qr, format)
             .unwrap_or_else(|error| panic!("QR -> {format}: {error}"));
@@ -2465,6 +2586,10 @@ fn new_raster_sources_refuse_the_qr_lane_loudly_for_non_symbols() {
         Format::Avif,
         Format::Jxl,
         Format::Heic,
+        Format::Pnm,
+        Format::Tga,
+        Format::Qoi,
+        Format::Dds,
     ] {
         let source = rect_codec(format);
         let error = convert(&source, format, Format::Qr)
@@ -2534,4 +2659,429 @@ fn qr_lane_refuses_non_symbol_sources_loudly() {
     let error =
         convert(&png, Format::Png, Format::Qr).expect_err("a non-symbol PNG is not a QR matrix");
     assert!(matches!(error, Error::Projection { .. }), "{error:?}");
+}
+
+// ---------------------------------------------------------------------------
+// Additive ConvertOptions (resize, colour management, tracing, background).
+// ---------------------------------------------------------------------------
+
+#[test]
+fn convert_with_default_options_matches_convert_on_every_lane() {
+    let cgm = cgm_fill_fixture();
+    let png = rect_png();
+    let (_matrix, qr_bytes) = qr_fixture();
+    let pairs: Vec<(Vec<u8>, Format, Format)> = vec![
+        (SIMPLE_SVG.as_bytes().to_vec(), Format::Svg, Format::Emf),
+        (SIMPLE_SVG.as_bytes().to_vec(), Format::Svg, Format::Wmf),
+        (SIMPLE_SVG.as_bytes().to_vec(), Format::Svg, Format::Png),
+        (cgm.clone(), Format::Cgm, Format::Pdf),
+        (cgm.clone(), Format::Cgm, Format::Wmf),
+        (cgm, Format::Cgm, Format::Svg),
+        (png.clone(), Format::Png, Format::Jpeg),
+        (png.clone(), Format::Png, Format::Svg),
+        (png.clone(), Format::Png, Format::Wmf),
+        (png.clone(), Format::Png, Format::Pnm),
+        (png.clone(), Format::Png, Format::Tga),
+        (png.clone(), Format::Png, Format::Qoi),
+        (png.clone(), Format::Png, Format::Dds),
+        (png, Format::Png, Format::Qr),
+        (qr_bytes.clone(), Format::Qr, Format::Png),
+        (qr_bytes.clone(), Format::Qr, Format::Svg),
+        (qr_bytes.clone(), Format::Qr, Format::Wmf),
+        (qr_bytes, Format::Qr, Format::Qoi),
+    ];
+    for (bytes, from, to) in pairs {
+        let expected = convert(&bytes, from, to);
+        let got = convert_with_options(&bytes, from, to, &ConvertOptions::default());
+        assert_eq!(got, expected, "{from} -> {to} default options");
+    }
+
+    let pdf = two_page_pdf();
+    let expected = convert_page(&pdf, Format::Pdf, Format::Svg, 1);
+    assert_eq!(
+        convert_page_with_options(
+            &pdf,
+            Format::Pdf,
+            Format::Svg,
+            1,
+            &ConvertOptions::default()
+        ),
+        expected,
+        "convert_page_with_options default matches convert_page"
+    );
+}
+
+#[test]
+fn convert_options_are_validated_before_decoding() {
+    let options = ConvertOptions {
+        resize: Some(ResizeOptions {
+            scale: Some(0.0),
+            ..ResizeOptions::default()
+        }),
+        ..ConvertOptions::default()
+    };
+    let error = convert_with_options(b"not a png", Format::Png, Format::Qoi, &options)
+        .expect_err("invalid scale is refused");
+    assert!(
+        matches!(&error, Error::InvalidOption { detail } if detail.contains("finite positive")),
+        "{error:?}"
+    );
+    let error = convert_page_with_options(b"not a png", Format::Png, Format::Qoi, 1, &options)
+        .expect_err("invalid scale is refused on page selection too");
+    assert!(matches!(error, Error::InvalidOption { .. }), "{error:?}");
+    // A valid options object with no applicable stage still delegates to the
+    // normal decode error.
+    let tracing_only = ConvertOptions {
+        tracing: Some(TraceOptions {
+            mode: Some("exact".into()),
+            ..TraceOptions::default()
+        }),
+        ..ConvertOptions::default()
+    };
+    let error = convert_with_options(b"not a png", Format::Png, Format::Qoi, &tracing_only)
+        .expect_err("garbage PNG is a decode error");
+    assert!(
+        matches!(
+            error,
+            Error::Decode {
+                format: Format::Png,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+    // Options whose stage the pair does not pass through are ignored:
+    // tracing options on a vector -> vector pair equal the default bytes.
+    let (default_emf, default_report) =
+        convert(SIMPLE_SVG.as_bytes(), Format::Svg, Format::Emf).expect("svg -> emf");
+    let (emf, report) = convert_with_options(
+        SIMPLE_SVG.as_bytes(),
+        Format::Svg,
+        Format::Emf,
+        &tracing_only,
+    )
+    .expect("svg -> emf with unused tracing options");
+    assert_eq!((emf, report), (default_emf, default_report));
+}
+
+#[test]
+fn convert_options_resize_scales_raster_and_vector_lanes() {
+    // Raster -> raster (PNG -> BMP): scale up with nearest neighbour.
+    let png = rect_png();
+    let options = ConvertOptions {
+        resize: Some(ResizeOptions {
+            scale: Some(2.0),
+            method: Some(ResizeMethod::Nearest),
+            ..ResizeOptions::default()
+        }),
+        ..ConvertOptions::default()
+    };
+    let (bmp, report) =
+        convert_with_options(&png, Format::Png, Format::Bmp, &options).expect("PNG -> BMP resize");
+    assert!(
+        report
+            .entries()
+            .iter()
+            .any(|entry| entry.code == "precision_reduced"),
+        "resample report composes into the conversion report: {report}"
+    );
+    let surface = decode_codec_surface(&bmp, Format::Bmp);
+    assert_eq!((surface.width, surface.height), (16, 12));
+    assert_eq!(codec_pixel(&surface, 2, 2), [255, 0, 0, 255]);
+    assert_eq!(codec_pixel(&surface, 0, 0), [0, 0, 0, 0]);
+    // Deterministic.
+    assert_eq!(
+        convert_with_options(&png, Format::Png, Format::Bmp, &options).expect("again"),
+        (bmp, report)
+    );
+
+    // Width alone preserves the aspect ratio (8x6 -> 4x3).
+    let width_options = ConvertOptions {
+        resize: Some(ResizeOptions {
+            width: Some(4),
+            ..ResizeOptions::default()
+        }),
+        ..ConvertOptions::default()
+    };
+    let (qoi, _) = convert_with_options(&png, Format::Png, Format::Qoi, &width_options)
+        .expect("PNG -> QOI width resize");
+    let surface = decode_codec_surface(&qoi, Format::Qoi);
+    assert_eq!((surface.width, surface.height), (4, 3));
+
+    // Vector -> raster: the rasterized surface is resized before encoding.
+    let scale_options = ConvertOptions {
+        resize: Some(ResizeOptions {
+            scale: Some(2.0),
+            ..ResizeOptions::default()
+        }),
+        ..ConvertOptions::default()
+    };
+    let (resized_png, report) = convert_with_options(
+        SIMPLE_SVG.as_bytes(),
+        Format::Svg,
+        Format::Png,
+        &scale_options,
+    )
+    .expect("SVG -> PNG resize");
+    let surface = surface_of_png(&resized_png);
+    assert_eq!((surface.width, surface.height), (20, 20));
+    assert!(
+        report
+            .entries()
+            .iter()
+            .any(|entry| entry.code == "precision_reduced"),
+        "{report}"
+    );
+
+    // Raster -> vector: the decoded surface is resized before tracing.
+    let half_options = ConvertOptions {
+        resize: Some(ResizeOptions {
+            scale: Some(0.5),
+            ..ResizeOptions::default()
+        }),
+        ..ConvertOptions::default()
+    };
+    let (svg, _) =
+        convert_with_options(&png, Format::Png, Format::Svg, &half_options).expect("resize trace");
+    let svg = String::from_utf8(svg).expect("SVG is UTF-8");
+    assert!(svg.contains("width=\"4.0000\""), "{svg}");
+    assert!(svg.contains("height=\"3.0000\""), "{svg}");
+
+    // Matrix surface lane: QR -> raster applies the surface resize to the
+    // symbol surface it projects the matrix onto.
+    let (_matrix, qr_bytes) = qr_fixture();
+    let (qr_qoi, _) = convert_with_options(&qr_bytes, Format::Qr, Format::Qoi, &half_options)
+        .expect("QR -> QOI resize");
+    let surface = decode_codec_surface(&qr_qoi, Format::Qoi);
+    assert_eq!((surface.width, surface.height), (58, 58));
+}
+
+#[test]
+fn convert_options_background_sets_the_rasterization_background() {
+    let options = ConvertOptions {
+        background: Some([0, 0, 255, 255]),
+        ..ConvertOptions::default()
+    };
+    let (png, report) =
+        convert_with_options(SIMPLE_SVG.as_bytes(), Format::Svg, Format::Png, &options)
+            .expect("SVG -> PNG with background");
+    assert!(report.is_faithful(), "{report}");
+    let surface = surface_of_png(&png);
+    // The rectangle sits at x 1..5, y 1..5; the canvas corner is background.
+    assert_eq!(rgba_pixel(&surface, 0, 0), [0, 0, 255, 255]);
+    assert_eq!(rgba_pixel(&surface, 2, 2), [255, 0, 0, 255]);
+
+    let (default_png, _) =
+        convert(SIMPLE_SVG.as_bytes(), Format::Svg, Format::Png).expect("SVG -> PNG default");
+    let default_surface = surface_of_png(&default_png);
+    assert_eq!(rgba_pixel(&default_surface, 0, 0), [0, 0, 0, 0]);
+    assert_ne!(png, default_png);
+}
+
+#[test]
+fn convert_options_color_management_converts_the_surface() {
+    let srgb_options = ConvertOptions {
+        color: Some(ColorOptions {
+            intent: ColorIntent::Relative,
+            black_point_compensation: true,
+            target: Some("srgb".into()),
+        }),
+        ..ConvertOptions::default()
+    };
+    let (qoi, report) = convert_with_options(&rect_png(), Format::Png, Format::Qoi, &srgb_options)
+        .expect("PNG -> QOI with sRGB colour management");
+    assert!(
+        report
+            .entries()
+            .iter()
+            .any(|entry| entry.code == "profile_missing"),
+        "sRGB source without an ICC profile records profile_missing: {report}"
+    );
+    assert!(
+        report
+            .entries()
+            .iter()
+            .any(|entry| entry.code == "alpha_dropped"),
+        "convert_to_rgb8 drops the alpha channel: {report}"
+    );
+    let surface = decode_codec_surface(&qoi, Format::Qoi);
+    assert_eq!(surface.color_type, eikopixel::ColorType::Rgb8);
+    assert_eq!(codec_pixel(&surface, 1, 1), [255, 0, 0, 255]);
+
+    // A CMYK source converts to sRGB RGB-8 and records colorspace_converted.
+    let cmyk = eikopixel::Surface::from_cmyk8(1, 1, vec![0, 255, 255, 0]).expect("CMYK surface");
+    let psd = eikopixel_psd::eikopixel::PsdDocument::from_surface(&cmyk)
+        .expect("CMYK PSD encodes")
+        .to_bytes()
+        .expect("CMYK PSD serializes");
+    let (png, report) = convert_with_options(&psd, Format::Psd, Format::Png, &srgb_options)
+        .expect("CMYK PSD -> PNG with colour management");
+    assert!(png.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]));
+    assert!(
+        report
+            .entries()
+            .iter()
+            .any(|entry| entry.code == "colorspace_converted"),
+        "CMYK -> sRGB records colorspace_converted: {report}"
+    );
+
+    // A built-in target profile converts into that profile's RGB space.
+    let p3_options = ConvertOptions {
+        color: Some(ColorOptions {
+            intent: ColorIntent::Perceptual,
+            black_point_compensation: false,
+            target: Some("display-p3".into()),
+        }),
+        ..ConvertOptions::default()
+    };
+    let (qoi, report) = convert_with_options(&rect_png(), Format::Png, Format::Qoi, &p3_options)
+        .expect("PNG -> QOI with Display P3 colour management");
+    assert!(
+        report
+            .entries()
+            .iter()
+            .any(|entry| entry.code == "profile_missing"),
+        "{report}"
+    );
+    let surface = decode_codec_surface(&qoi, Format::Qoi);
+    assert_eq!(surface.color_type, eikopixel::ColorType::Rgb8);
+    let pixel = codec_pixel(&surface, 1, 1);
+    assert!(
+        pixel[0] > 180 && pixel[1] < 100 && pixel[2] < 100,
+        "{pixel:?}"
+    );
+
+    // Unknown colour target is an invalid option.
+    let error = convert_with_options(
+        &rect_png(),
+        Format::Png,
+        Format::Qoi,
+        &ConvertOptions {
+            color: Some(ColorOptions {
+                target: Some("not-a-profile".into()),
+                ..ColorOptions::default()
+            }),
+            ..ConvertOptions::default()
+        },
+    )
+    .expect_err("unknown target refused");
+    assert!(matches!(error, Error::InvalidOption { .. }), "{error:?}");
+}
+
+#[test]
+fn convert_options_tracing_preset_and_mode_map_to_tracing_options() {
+    let png = rect_png();
+    let default_svg = convert(&png, Format::Png, Format::Svg)
+        .expect("default trace")
+        .0;
+
+    let bw_options = ConvertOptions {
+        tracing: Some(TraceOptions {
+            mode: Some("black-and-white".into()),
+            ..TraceOptions::default()
+        }),
+        ..ConvertOptions::default()
+    };
+    let (bw_svg, bw_report) = convert_with_options(&png, Format::Png, Format::Svg, &bw_options)
+        .expect("black-and-white mode traces");
+    let bw_text = std::str::from_utf8(&bw_svg).expect("SVG is UTF-8");
+    assert!(bw_text.contains("<svg"), "{bw_text}");
+    assert_ne!(bw_svg, default_svg, "the mode changes the traced drawing");
+
+    // Deterministic repeated run.
+    assert_eq!(
+        convert_with_options(&png, Format::Png, Format::Svg, &bw_options).expect("again"),
+        (bw_svg, bw_report)
+    );
+
+    // A built-in preset applies its option set (Auto Color is a colour
+    // quantisation preset distinct from the default Exact trace).
+    let preset_options = ConvertOptions {
+        tracing: Some(TraceOptions {
+            preset: Some("auto-color".into()),
+            ..TraceOptions::default()
+        }),
+        ..ConvertOptions::default()
+    };
+    let (preset_svg, _) = convert_with_options(&png, Format::Png, Format::Svg, &preset_options)
+        .expect("auto-color preset traces");
+    let preset_text = std::str::from_utf8(&preset_svg).expect("SVG is UTF-8");
+    assert!(preset_text.contains("<svg"), "{preset_text}");
+    assert_ne!(
+        preset_svg, default_svg,
+        "the preset changes the traced drawing"
+    );
+
+    let mode_options = ConvertOptions {
+        tracing: Some(TraceOptions {
+            mode: Some("grayscale".into()),
+            colors: Some(2),
+            noise: Some(1),
+            ..TraceOptions::default()
+        }),
+        ..ConvertOptions::default()
+    };
+    let (gray_svg, _) = convert_with_options(&png, Format::Png, Format::Svg, &mode_options)
+        .expect("grayscale mode traces");
+    let gray_text = String::from_utf8(gray_svg).expect("SVG is UTF-8");
+    assert!(gray_text.contains("<svg"), "{gray_text}");
+    assert_ne!(gray_text.as_bytes(), default_svg.as_slice());
+
+    // Unknown preset and mode are InvalidOption.
+    for tracing in [
+        TraceOptions {
+            preset: Some("bogus".into()),
+            ..TraceOptions::default()
+        },
+        TraceOptions {
+            mode: Some("bogus".into()),
+            ..TraceOptions::default()
+        },
+    ] {
+        let options = ConvertOptions {
+            tracing: Some(tracing),
+            ..ConvertOptions::default()
+        };
+        let error = convert_with_options(&png, Format::Png, Format::Svg, &options)
+            .expect_err("unknown tracing option refused");
+        assert!(matches!(error, Error::InvalidOption { .. }), "{error:?}");
+    }
+}
+
+#[test]
+fn convert_page_with_options_applies_options_to_the_selected_page() {
+    let pdf = two_page_pdf();
+    let options = ConvertOptions {
+        resize: Some(ResizeOptions {
+            scale: Some(0.5),
+            ..ResizeOptions::default()
+        }),
+        ..ConvertOptions::default()
+    };
+    let (png1, report) = convert_page_with_options(&pdf, Format::Pdf, Format::Png, 1, &options)
+        .expect("PDF page 1 -> PNG with resize");
+    let surface = surface_of_png(&png1);
+    assert_eq!((surface.width, surface.height), (50, 50));
+    assert!(
+        report
+            .entries()
+            .iter()
+            .any(|entry| entry.code == "precision_reduced"),
+        "{report}"
+    );
+    // Page 0 equals convert_with_options.
+    assert_eq!(
+        convert_page_with_options(&pdf, Format::Pdf, Format::Png, 0, &options)
+            .expect("page 0 with options"),
+        convert_with_options(&pdf, Format::Pdf, Format::Png, &options)
+            .expect("default page with options")
+    );
+    // Page selection errors keep their mapping with options set.
+    let error = convert_page_with_options(&pdf, Format::Pdf, Format::Png, 2, &options)
+        .expect_err("page 2 is out of range");
+    loud_loss(error, "page-out-of-range");
+    let error =
+        convert_page_with_options(SIMPLE_SVG.as_bytes(), Format::Svg, Format::Png, 1, &options)
+            .expect_err("non-PDF page 1");
+    loud_loss(error, "page-selection-unsupported");
 }

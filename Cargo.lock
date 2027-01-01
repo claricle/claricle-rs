@@ -167,6 +167,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "bitflags"
+version = "2.13.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c2d47281998f4d2ec3a63acf067df95af90e24463102b0e318f2bc3a979722cf"
+
+[[package]]
 name = "bitstream-io"
 version = "4.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -284,16 +290,22 @@ dependencies = [
  "eikomatrix",
  "eikomatrix-qr",
  "eikopixel 0.1.1",
- "eikopixel 0.2.0",
+ "eikopixel 0.2.1",
  "eikopixel-avif",
  "eikopixel-bmp",
+ "eikopixel-caps",
+ "eikopixel-cms",
+ "eikopixel-dds",
  "eikopixel-dib",
  "eikopixel-gif",
  "eikopixel-heic",
  "eikopixel-jpeg",
  "eikopixel-jxl",
  "eikopixel-png",
+ "eikopixel-pnm",
  "eikopixel-psd",
+ "eikopixel-qoi",
+ "eikopixel-tga",
  "eikopixel-tiff",
  "eikopixel-webp",
  "serde",
@@ -335,6 +347,15 @@ name = "core_detect"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7f8f80099a98041a3d1622845c271458a2d73e688351bf3cb999266764b81d48"
+
+[[package]]
+name = "core_maths"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77745e017f5edba1a9c1d854f6f3a52dac8a12dd5af5d2f54aecf61e43d80d30"
+dependencies = [
+ "libm",
+]
 
 [[package]]
 name = "cpufeatures"
@@ -396,6 +417,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "data-url"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be1e0bca6c3637f992fc1cc7cbc52a78c1ef6db076dbf1059c4323d6a2048376"
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -407,14 +434,18 @@ dependencies = [
 
 [[package]]
 name = "eikogram"
-version = "0.1.4"
+version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c4f6863d033d72c91e598f311bbc20222418a017e5ba00cfb4d7af57d6a20fd"
+checksum = "2255df802aa51e59a3fd3e75ebe56b5f5a58a39217810fe9d8f9e92c95e8cbef"
 dependencies = [
  "eikopixel 0.1.1",
+ "eikopixel-png",
+ "rustybuzz",
  "serde",
  "serde_json",
+ "skrifa",
  "tiny-skia",
+ "zune-jpeg",
 ]
 
 [[package]]
@@ -428,9 +459,9 @@ dependencies = [
 
 [[package]]
 name = "eikogram-emf"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a64e0fec7e8d31101ce6b5128db1ce0bf24db86ea5aacf4390fc061e32b0e20e"
+checksum = "a2bfb1f4b6fcc1f7f91a8a7a5cdd0cce4ced871dda0cfa490210baee8753ad6d"
 dependencies = [
  "eikogram",
  "libz-sys",
@@ -438,9 +469,9 @@ dependencies = [
 
 [[package]]
 name = "eikogram-pdf"
-version = "0.1.2"
+version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d0bf5432e716fa83cd1100144f67b2b3421a293cede2cef8f31d7c8a78f19f2b"
+checksum = "5521995a7fa602b6f2ba691a9d23ff76d1e64585f1dca61d71eb506ab0bd9a1f"
 dependencies = [
  "aes",
  "eikogram",
@@ -453,21 +484,24 @@ dependencies = [
 
 [[package]]
 name = "eikogram-ps"
-version = "0.1.6"
+version = "0.1.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f5f5ab1497e0897b03bcebab33c3bef23e49df469d0e738d7767b4c680706c4"
+checksum = "5f9100f036eac8a18dcd1be8b9858e096798349b6c9443d079ccbb6e8d0d5106"
 dependencies = [
  "eikogram",
+ "eikogram-pdf",
  "thiserror",
 ]
 
 [[package]]
 name = "eikogram-svg"
-version = "0.2.3"
+version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e42491fe85f8a5371d02234dbc58538da81f31278bf4fd19346b276e92a80bf1"
+checksum = "7020d6accf17477fa513c5195c714abe33da4ecf0d4949c9ef33eb32fe97906e"
 dependencies = [
+ "data-url",
  "eikogram",
+ "flate2",
  "quick-xml",
  "serde_json",
 ]
@@ -498,9 +532,9 @@ checksum = "b7166883fea258cdf3476ede0d6ebaa67107f12637b35e16e70abcbecda1c72c"
 
 [[package]]
 name = "eikopixel"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "783efd7267220323ad5082a47773e6611ff2bd0fb94edcbced32a8c06ea2ff52"
+checksum = "33a28878044a9ff9d16088eb3e80c9029d02ae082cdd06fe9a1728734f0fd39c"
 
 [[package]]
 name = "eikopixel-avif"
@@ -508,7 +542,7 @@ version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5f673518d003678cea943e3c42dbbd08df25cc64d26bc533b74f570a3329979a"
 dependencies = [
- "eikopixel 0.2.0",
+ "eikopixel 0.2.1",
  "heifer",
  "ravif",
 ]
@@ -519,7 +553,35 @@ version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "59cece76cb6a92733b55cfe041f4f3d7dbdcf1639b7b2d14591181414b7a30a4"
 dependencies = [
- "eikopixel 0.2.0",
+ "eikopixel 0.2.1",
+]
+
+[[package]]
+name = "eikopixel-caps"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c13a2af082043da1a4fa4d11c178c6b53f422786665d11fbae3920eba71a5355"
+dependencies = [
+ "eikopixel 0.2.1",
+]
+
+[[package]]
+name = "eikopixel-cms"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d4b3ea7e914ee7c9f245c35f13ae548e52f8f390d5dc0fccf928f11e83d4f9da"
+dependencies = [
+ "eikopixel 0.2.1",
+ "md-5",
+]
+
+[[package]]
+name = "eikopixel-dds"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a3f820201840302f4efec487f3ca02ee4198037bda3a91ccd7989695398d1cd"
+dependencies = [
+ "eikopixel 0.2.1",
 ]
 
 [[package]]
@@ -538,7 +600,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b62b5601188572a358977c04ea1b1b84f13ae56e0db2176031675786f71c749d"
 dependencies = [
  "color_quant",
- "eikopixel 0.2.0",
+ "eikopixel 0.2.1",
  "gif",
 ]
 
@@ -548,7 +610,7 @@ version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "651d8f1e057137de942f38e2301d0c9abd6fab83128bcc938bce23e17c52fca4"
 dependencies = [
- "eikopixel 0.2.0",
+ "eikopixel 0.2.1",
  "heifer",
 ]
 
@@ -558,7 +620,7 @@ version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6dd7212b5e8b5002499b992f9867a8995c1f17d81e7eefa9b649f60ca4676444"
 dependencies = [
- "eikopixel 0.2.0",
+ "eikopixel 0.2.1",
  "jpeg-encoder",
  "zune-jpeg",
 ]
@@ -569,7 +631,7 @@ version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e13f743b96bc0faae7b5c1eef2f5afad10fc1566780957c5b5cb64d231040f6e"
 dependencies = [
- "eikopixel 0.2.0",
+ "eikopixel 0.2.1",
  "jixel",
  "jxl-oxide",
 ]
@@ -585,16 +647,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "eikopixel-pnm"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "07db13e14d95a71a33e84f3d271c3935c05d6fee0a09467afe4bfd80313db8e3"
+dependencies = [
+ "eikopixel 0.2.1",
+]
+
+[[package]]
 name = "eikopixel-psd"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77805e8bee93e81a695aa4b4d97c05ea14d849883ba5642d50af9a2cf5083244"
 dependencies = [
- "eikopixel 0.2.0",
+ "eikopixel 0.2.1",
  "encoding_rs",
  "flate2",
  "rayon",
  "thiserror",
+]
+
+[[package]]
+name = "eikopixel-qoi"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2f1853d32d68422325cca86e71ebe3753fc9dd2817c8adee730b15ccc6ac14a3"
+dependencies = [
+ "eikopixel 0.2.1",
+]
+
+[[package]]
+name = "eikopixel-tga"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "82aa7a7050437585952a4c740052f451a2f14dc84c38ba8381df4712cd411915"
+dependencies = [
+ "eikopixel 0.2.1",
 ]
 
 [[package]]
@@ -603,7 +692,7 @@ version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9b56ad9d331dc9d52cf6935e55b5896d8e33b5e077bf0fea7f2a9e1e9d513003"
 dependencies = [
- "eikopixel 0.2.0",
+ "eikopixel 0.2.1",
  "tiff",
 ]
 
@@ -613,7 +702,7 @@ version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a84c8fb5056ef7d32760330fee977805fb3189a436b48a1b3ff0004e351c6ac"
 dependencies = [
- "eikopixel 0.2.0",
+ "eikopixel 0.2.1",
  "image-webp",
 ]
 
@@ -700,7 +789,7 @@ dependencies = [
  "brotli-decompressor",
  "flate2",
  "miniz_oxide 0.8.9",
- "read-fonts",
+ "read-fonts 0.46.0",
  "regex",
  "sha2",
  "yaml-rust2",
@@ -1135,6 +1224,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "libm"
+version = "0.2.16"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
+
+[[package]]
 name = "libz-sys"
 version = "1.1.33"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1500,6 +1595,17 @@ dependencies = [
 
 [[package]]
 name = "read-fonts"
+version = "0.41.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "046a7d674daf459825b32f5062056d6882db0d2f5a479fbd76ccfc870ac18709"
+dependencies = [
+ "bytemuck",
+ "font-types",
+ "once_cell",
+]
+
+[[package]]
+name = "read-fonts"
 version = "0.46.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "bdaa4fffe9ff3ca2c353fa9729792805b9b3e324695ff5a081f860612e81b330"
@@ -1552,6 +1658,24 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
+
+[[package]]
+name = "rustybuzz"
+version = "0.20.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd3c7c96f8a08ee34eff8857b11b49b07d71d1c3f4e88f8a88d4c9e9f90b1702"
+dependencies = [
+ "bitflags",
+ "bytemuck",
+ "core_maths",
+ "log",
+ "smallvec",
+ "ttf-parser",
+ "unicode-bidi-mirroring",
+ "unicode-ccc",
+ "unicode-properties",
+ "unicode-script",
+]
 
 [[package]]
 name = "scopeguard"
@@ -1645,6 +1769,16 @@ checksum = "fe0bb60b4d32f2b470fe03345e9595395ea33f6ae1e41d2b2d83a8d7efe03fab"
 dependencies = [
  "adler32furious",
  "crc32fast",
+]
+
+[[package]]
+name = "skrifa"
+version = "0.44.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "819ab7d62b1d3e72d9d9dea5650bac30424f9111364bb94928dbf5ecad1baa68"
+dependencies = [
+ "bytemuck",
+ "read-fonts 0.41.0",
 ]
 
 [[package]]
@@ -1788,16 +1922,49 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "35ce68ad442924d0ecb5b35745e9f6c4acff2825ebb76cfccafacef9eed5315f"
 
 [[package]]
+name = "ttf-parser"
+version = "0.25.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
+dependencies = [
+ "core_maths",
+]
+
+[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
+name = "unicode-bidi-mirroring"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5dfa6e8c60bb66d49db113e0125ee8711b7647b5579dc7f5f19c42357ed039fe"
+
+[[package]]
+name = "unicode-ccc"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ce61d488bcdc9bc8b5d1772c404828b17fc481c0a582b5581e95fb233aef503e"
+
+[[package]]
 name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-properties"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "993ad287eb20e8ba755312801cfe1413e0f25d604075863acaddca10b04c1833"
+
+[[package]]
+name = "unicode-script"
+version = "0.5.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aa04c955db05429d464c74d495c1ee677e1866e783a4c3747f9c0cef7756cabf"
 
 [[package]]
 name = "v_frame"

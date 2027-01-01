@@ -218,7 +218,7 @@ fn initialize_result(params: Option<&Value>) -> Result<Value, RpcFailure> {
         "protocolVersion": protocol_version,
         "capabilities": { "tools": { "listChanged": false } },
         "serverInfo": { "name": SERVER_NAME, "version": SERVER_VERSION },
-        "instructions": "The claricle hub: convert between svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, webp, tiff, gif, bmp, avif, jxl, heic, psd and qr through the Eikogram/Eikopixel/Eikomatrix super-models (wmf is source-only), list the supported conversion matrix, and run diagnostics-v1 conformance lenses (pdf, cgm, ps, svg, png, emf). File bytes travel as standard base64 in bytes_base64.",
+        "instructions": "The claricle hub: convert between svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, webp, tiff, gif, bmp, avif, jxl, heic, psd, pnm, tga, qoi, dds and qr through the Eikogram/Eikopixel/Eikomatrix super-models (with optional ConvertOptions: resize, color, tracing, background; optional PDF page selection), list the supported conversion matrix, and run diagnostics-v1 conformance lenses (pdf, cgm, ps, svg, png, emf). File bytes travel as standard base64 in bytes_base64.",
     }))
 }
 
