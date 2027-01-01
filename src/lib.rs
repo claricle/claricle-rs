@@ -45,6 +45,17 @@
 //! fixes, and whether anything changed. Other formats answer
 //! [`Error::NoRepair`].
 //!
+//! [`embed_c2pa`] and [`validate_c2pa`] implement the C2PA-compatible
+//! manifest lane ([`c2pa`]): a deterministic JUMBF/CBOR manifest store with
+//! a SHA-256 `c2pa.hash.data` binding, a `c2pa.actions.v2` action assertion,
+//! and an optional `claricle.receipt` assertion binding a conversion
+//! receipt. PNG (`caBX` chunk) and JPEG (APP11 JPEG XT segments) use C2PA
+//! hard bindings; PDF uses a claricle soft-binding comment before
+//! `startxref`. Validation verifies the claim assertion hashes and the
+//! asset hash and reports tampering loudly ([`Error::C2paHashMismatch`]).
+//! The manifest is unsigned: no COSE claim signature or certificate chain
+//! is produced or validated (see [`C2paSignature`]).
+//!
 //! ## Format coverage
 //!
 //! The vector lane composes every implemented pair through the Eikogram
@@ -246,6 +257,11 @@ pub use eikogram_svg::{Document as SvgDocument, Error as SvgError, Profile as Sv
 mod repair;
 pub use repair::{repair, RepairFix, RepairOutcome, REPAIR_MAX_BYTES, SVG_NAMESPACE};
 
+pub mod c2pa;
+pub use c2pa::{
+    embed_c2pa, validate_c2pa, C2paAction, C2paBinding, C2paManifest, C2paSignature,
+    C2paValidationReport, C2PA_MAX_MANIFEST_BYTES,
+};
 pub mod emf_conform;
 pub mod png_conform;
 
@@ -415,6 +431,20 @@ pub enum Error {
     UnknownProfile { format: Format, profile: String },
     /// The format has no deterministic repair in the hub (repair is SVG-only).
     NoRepair { format: Format },
+    /// The format has no C2PA manifest binding in the hub (PNG, JPEG and PDF
+    /// have one).
+    C2paUnsupportedFormat { format: Format },
+    /// No C2PA manifest store was found in the asset.
+    NoC2paManifest { format: Format },
+    /// The C2PA manifest store is malformed or exceeds a hub limit.
+    C2paMalformed { format: Format, detail: String },
+    /// The C2PA hash binding does not match the asset bytes (the asset was
+    /// modified after the manifest was embedded).
+    C2paHashMismatch {
+        format: Format,
+        expected: String,
+        actual: String,
+    },
 }
 
 impl fmt::Display for Error {
@@ -456,6 +486,23 @@ impl fmt::Display for Error {
             Error::NoRepair { format } => {
                 write!(f, "format {format} is not supported for repair")
             }
+            Error::C2paUnsupportedFormat { format } => {
+                write!(f, "format {format} has no C2PA manifest binding")
+            }
+            Error::NoC2paManifest { format } => {
+                write!(f, "no C2PA manifest found in {format} input")
+            }
+            Error::C2paMalformed { format, detail } => {
+                write!(f, "malformed C2PA manifest in {format} input: {detail}")
+            }
+            Error::C2paHashMismatch {
+                format,
+                expected,
+                actual,
+            } => write!(
+                f,
+                "C2PA hash mismatch in {format} input: manifest binds {expected}, asset hashes to {actual}"
+            ),
         }
     }
 }

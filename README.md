@@ -114,6 +114,92 @@ is the diagnostics-v1 model of `eikogram::diagnostics` (formerly the
 standalone lens-core crate), re-exported here as `claricle::lens_core`; it
 is the same wire model the Ruby lens gems return (`claricle/lens_core`).
 
+## C2PA manifests
+
+`claricle::embed_c2pa` and `claricle::validate_c2pa` implement a minimal,
+deterministic C2PA-compatible manifest store for conversion outputs
+(claricle/claricle#207), binding the output bytes and an optional
+conversion receipt with SHA-256:
+
+```rust
+let manifest = C2paManifest {
+    action: C2paAction::Converted,
+    source_format: Some("svg".to_string()),
+    target_format: Some("png".to_string()),
+    receipt: Some(receipt_json.as_bytes().to_vec()),
+    embed_receipt: true,
+    ..C2paManifest::default()
+};
+let embedded = claricle::embed_c2pa(&png_bytes, Format::Png, &manifest)?;
+let report = claricle::validate_c2pa(&embedded, Format::Png)?;
+assert!(report.asset_hash_verified);
+assert_eq!(report.actions, ["c2pa.converted"]);
+assert_eq!(report.receipt_hash.as_deref(), Some(expected_hex.as_str()));
+```
+
+The manifest store is JUMBF (`jumb`/`jumd`, type `c2pa`) with one manifest
+(`c2ma`), an assertion store (`c2as`), a v2 claim (`c2cl`,
+`c2pa.claim.v2`) and a claim signature box (`c2cs`). Assertions are CBOR
+assertions in `cbor` content boxes: `c2pa.actions.v2` (the action —
+`c2pa.converted` by default; `C2paAction` also names `c2pa.created`,
+`c2pa.transcoded`, `c2pa.repackaged` — the `softwareAgent` name/version,
+an optional timestamp, description and `source_format`/`target_format`
+parameters), `c2pa.hash.data` (the SHA-256 hard binding over the asset
+outside the manifest exclusion) and `claricle.receipt` when a receipt is
+given (the receipt's SHA-256, and optionally the receipt bytes, in
+`C2paManifest::embed_receipt`). The claim lists every assertion with its
+JUMBF URI and the SHA-256 of the assertion box payload.
+
+| format | binding | embedding | exclusion |
+|---|---|---|---|
+| `png` | C2PA hard binding | `caBX` chunk immediately after `IHDR` | whole `caBX` chunk (length, type, data, CRC) |
+| `jpeg` | C2PA hard binding | APP11 JPEG XT segments (`JP`, box instance, packet sequence, `LBox`/`TBox` repeated in continuation segments) after the last APP0 or `SOI` | contiguous APP11 manifest segments |
+| `pdf` | claricle soft binding | Base64 comment `%claricle-c2pa-soft:<base64>` inserted immediately before the trailing `startxref` keyword | the comment line |
+
+The manifest bytes are deterministic: the manifest label
+(`urn:c2pa:<uuid>`) and `instanceID` are derived from the asset SHA-256 and
+manifest metadata (no random UUIDs), and no timestamp is emitted unless
+`C2paManifest::timestamp` is set. Re-embedding over an embedded asset strips
+the old manifest first and reproduces the same bytes.
+
+`validate_c2pa` parses the JUMBF boxes and CBOR under fixed box, depth,
+item, assertion and size limits, verifies every claim assertion hash, checks
+that the `c2pa.hash.data` exclusion equals the manifest's actual location,
+recomputes the SHA-256 over the asset bytes outside the exclusion, and
+extracts the actions, generator, title, receipt binding and signature state
+(`C2paSignature::Unsigned` for the empty placeholder signature box this
+writer emits; `C2paSignature::PresentUnverified` for a non-empty box).
+Validation failures are loud: `Error::C2paUnsupportedFormat` (any format
+other than PNG, JPEG, PDF), `Error::NoC2paManifest`,
+`Error::C2paMalformed` (bad container, JUMBF/CBOR limits, claim assertion
+hash mismatch, exclusion mismatch) and `Error::C2paHashMismatch` (the asset
+bytes changed after embedding).
+
+Conformance status and caveats:
+
+* PNG and JPEG embedding follow the C2PA embedding rules (chunk, APP11
+  layout and exclusion ranges as written by the reference `c2pa` crate).
+* The manifest is **unsigned**: the claim signature box carries an empty
+  `cbor` content box; no COSE signature or X.509 certificate chain is
+  produced or validated, and a non-empty signature box is reported as
+  present-but-unverified. The manifest is hash-bound and internally
+  consistent, not cryptographically signed.
+* The PDF binding is a claricle soft-binding extension, **not** the C2PA
+  PDF embedded-file binding (`/EmbeddedFiles` + `AFRelationship
+  /C2PA_Manifest`); C2PA consumers will not discover a manifest in a PDF.
+* One manifest per store is written and validated; `c2pa.hash.boxes`, BMFF
+  hashes, JSON assertions, ingredients, thumbnails, XMP embedding, remote
+  and update manifests are not produced and not specially validated.
+* The maintained `c2pa` crate (MIT OR Apache-2.0, MSRV 1.96) was evaluated
+  and not adopted: it brings ~90 required dependencies (RASN, COSE,
+  wasm-bindgen/web-sys, zip, chrono, image, ...) and cert-chain signing for
+  a lane that needs deterministic, unsigned hash binding. The clean-room
+  writer/validator adds only `sha2` (0.10, already in the workspace
+  lockfile transitively).
+* The C2PA API is a library API; the MCP server and wasm binding do not
+  expose `embed_c2pa`/`validate_c2pa` yet (their error mappings carry the
+  four new C2PA error kinds/classes).
+
 ## Format coverage
 
 | from \ to | `svg` | `emf` | `cgm` | `pdf` | `ps` | `wmf` | `png` | `dib` | `jpeg` | `webp` | `tiff` | `gif` | `bmp` | `avif` | `jxl` | `heic` | `psd` | `qr` |

@@ -59,6 +59,10 @@ eikomatrix-qr = "0.1.1"
 # MCP and wasm surfaces.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# SHA-256 for the C2PA-compatible manifest hash binding (c2pa module). Already
+# in the workspace lockfile transitively; the clean-room C2PA writer/validator
+# deliberately avoids the c2pa crate's ~90-dependency stack.
+sha2 = "0.10"
 
 [workspace]
 # The root crate is the hub; claricle-wasm is the wasm-bindgen binding and
