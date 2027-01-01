@@ -1,7 +1,7 @@
 //! The hub's conversion entry point: the vector matrix through the Eikogram
 //! Drawing Model (SVG, EMF, CGM, PDF, PS, and source-only WMF playback), the
 //! raster lane through the `eikopixel` pixel surface (PNG, DIB, JPEG, WebP,
-//! TIFF, GIF, BMP, AVIF, JPEG XL, HEIC), the raster -> vector tracing lane
+//! TIFF, GIF, BMP, AVIF, JPEG XL, HEIC, PSD), the raster -> vector tracing lane
 //! through `eikogram::tracing`, the QR lane through the `eikomatrix`
 //! matrix-symbol super-model, and the clear unsupported-pair errors.
 
@@ -10,7 +10,7 @@ use eikomatrix_qr::{encode, from_surface, PngOptions, QrMatrix};
 use eikopixel_01::ToSurface;
 
 /// Every raster format the hub wires through the surface lane.
-const RASTERS: [Format; 10] = [
+const RASTERS: [Format; 11] = [
     Format::Png,
     Format::Dib,
     Format::Jpeg,
@@ -21,6 +21,7 @@ const RASTERS: [Format; 10] = [
     Format::Avif,
     Format::Jxl,
     Format::Heic,
+    Format::Psd,
 ];
 
 const SIMPLE_SVG: &str = concat!(
@@ -478,6 +479,7 @@ fn pdf_page_selection_composes_every_vector_and_raster_target_lane() {
         Format::Avif,
         Format::Jxl,
         Format::Heic,
+        Format::Psd,
     ] {
         let (default_bytes, default_loss) = convert(&pdf, Format::Pdf, target)
             .unwrap_or_else(|error| panic!("pdf -> {target}: {error}"));
@@ -1495,6 +1497,16 @@ fn rect_surface() -> eikopixel::Surface {
     eikopixel::Surface::from_rgba8(width, height, rgba).expect("rectangle surface")
 }
 
+/// The red-rectangle raster encoded as a flattened PSD through eikopixel-psd.
+/// The transparent background makes the writer store one `Composite` layer
+/// plus its merged composite.
+fn rect_psd() -> Vec<u8> {
+    eikopixel_psd::eikopixel::PsdDocument::from_surface(&rect_surface())
+        .expect("rectangle PSD encodes")
+        .to_bytes()
+        .expect("rectangle PSD serializes")
+}
+
 /// The red-rectangle raster encoded through one of the eight codec crates
 /// with its default encode options.
 fn rect_codec(format: Format) -> Vec<u8> {
@@ -1965,6 +1977,7 @@ fn same_format_pairs_answer_a_clear_error() {
         (Format::Avif, Format::Avif),
         (Format::Jxl, Format::Jxl),
         (Format::Heic, Format::Heic),
+        (Format::Psd, Format::Psd),
         (Format::Qr, Format::Qr),
     ] {
         let error = convert(b"", from, to).expect_err("unsupported pair");
@@ -2011,6 +2024,7 @@ fn format_names_are_stable() {
     assert_eq!(Format::Avif.name(), "avif");
     assert_eq!(Format::Jxl.name(), "jxl");
     assert_eq!(Format::Heic.name(), "heic");
+    assert_eq!(Format::Psd.name(), "psd");
     assert_eq!(Format::Qr.name(), "qr");
     assert!(Format::Cgm.is_vector());
     assert!(Format::Ps.is_vector());
@@ -2030,6 +2044,7 @@ fn format_names_are_stable() {
         Format::Avif,
         Format::Jxl,
         Format::Heic,
+        Format::Psd,
     ] {
         assert!(format.is_raster(), "{format} is raster");
         assert!(
@@ -2305,6 +2320,137 @@ fn qr_bytes_round_trip_through_the_new_raster_codecs() {
         qr_from_png(&back),
         matrix,
         "the lossy HEIC stream recovers a different matrix"
+    );
+}
+
+#[test]
+fn psd_projects_through_the_raster_lane() {
+    let psd = rect_psd();
+    assert_eq!(&psd[..4], b"8BPS", "output is a PSD stream");
+    let png = convert(&psd, Format::Psd, Format::Png).expect("PSD -> PNG converts");
+    assert!(
+        png.0
+            .starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]),
+        "PSD -> PNG output signature"
+    );
+    assert!(
+        png.1
+            .entries()
+            .iter()
+            .any(|entry| entry.code == "layers_flattened"),
+        "PSD -> PNG must report layers_flattened, got {}",
+        png.1
+    );
+    let surface = surface_of_png(&png.0);
+    assert_eq!((surface.width, surface.height), (8, 6));
+    assert_eq!(rgba_pixel(&surface, 1, 1), [255, 0, 0, 255]);
+    assert_eq!(rgba_pixel(&surface, 0, 0), [0, 0, 0, 0]);
+
+    // Raster -> PSD writes a flattened PSD from the surface.
+    let (png_to_psd, report) =
+        convert(&rect_png(), Format::Png, Format::Psd).expect("PNG -> PSD converts");
+    assert_eq!(&png_to_psd[..4], b"8BPS", "PSD output signature");
+    assert!(report.is_faithful(), "PNG -> PSD report: {report}");
+    let (psd_back, report) =
+        convert(&png_to_psd, Format::Psd, Format::Png).expect("PSD -> PNG converts");
+    assert!(
+        report
+            .entries()
+            .iter()
+            .any(|entry| entry.code == "layers_flattened"),
+        "the transparent background writes one layer; reading back is loud: {report}"
+    );
+    let surface = surface_of_png(&psd_back);
+    assert_eq!(rgba_pixel(&surface, 1, 1), [255, 0, 0, 255]);
+    assert_eq!(rgba_pixel(&surface, 0, 0), [0, 0, 0, 0]);
+
+    // PSD -> vector traces the merged composite; vector -> PSD rasterizes.
+    let (svg, report) = convert(&psd, Format::Psd, Format::Svg).expect("PSD -> SVG traces");
+    let svg = String::from_utf8(svg).expect("SVG output is UTF-8");
+    assert!(svg.contains("<svg"), "{svg}");
+    assert!(svg.contains("#FF0000"), "{svg}");
+    assert!(
+        report
+            .entries()
+            .iter()
+            .any(|entry| entry.code == "layers_flattened"),
+        "PSD -> SVG composes the decode loss: {report}"
+    );
+    let (svg_to_psd, report) =
+        convert(SIMPLE_SVG.as_bytes(), Format::Svg, Format::Psd).expect("SVG -> PSD rasterizes");
+    assert_eq!(&svg_to_psd[..4], b"8BPS");
+    assert!(report.is_faithful(), "SVG -> PSD report: {report}");
+
+    // PSD -> QR refuses a plain rectangle loudly; QR -> PSD encodes the
+    // symbol surface.
+    let error = convert(&psd, Format::Psd, Format::Qr)
+        .expect_err("a rectangle PSD is not a QR matrix symbol");
+    loud_loss(error, "module-size");
+    let (_matrix, qr_bytes) = qr_fixture();
+    let (qr_psd, report) = convert(&qr_bytes, Format::Qr, Format::Psd).expect("QR -> PSD converts");
+    assert_eq!(&qr_psd[..4], b"8BPS");
+    assert!(report.is_faithful(), "QR -> PSD report: {report}");
+
+    // Garbage PSD input is a decode error.
+    let error = convert(b"not a psd", Format::Psd, Format::Png)
+        .expect_err("garbage PSD input fails to decode");
+    assert!(
+        matches!(
+            error,
+            Error::Decode {
+                format: Format::Psd,
+                ..
+            }
+        ),
+        "{error:?}"
+    );
+}
+
+#[test]
+fn psd_source_loss_codes_compose_into_target_reports() {
+    // A 16-bit RGB surface round-trips through a 16-bit PSD; a PNG target
+    // crosses the 8-bit 0.1-line surface bridge and records bit_depth_reduced.
+    let surface16 = eikopixel::Surface::from_rgb16(
+        2,
+        1,
+        vec![
+            0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc, 0xde, 0xf0, 0x11, 0x22, 0x33, 0x44,
+        ],
+    )
+    .expect("RGB-16 surface");
+    let psd16 = eikopixel_psd::eikopixel::PsdDocument::from_surface(&surface16)
+        .expect("16-bit PSD encodes")
+        .to_bytes()
+        .expect("16-bit PSD serializes");
+    let (png, report) =
+        convert(&psd16, Format::Psd, Format::Png).expect("16-bit PSD -> PNG converts");
+    assert!(
+        png.starts_with(&[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]),
+        "PSD -> PNG output signature"
+    );
+    assert!(
+        report
+            .entries()
+            .iter()
+            .any(|entry| entry.code == "bit_depth_reduced"),
+        "16-bit PSD -> PNG must record bit_depth_reduced, got {report}"
+    );
+
+    // A CMYK-8 PSD converts CMYK to RGB for the RGB-8 target surface bridge
+    // and records colorspace_converted.
+    let cmyk = eikopixel::Surface::from_cmyk8(1, 1, vec![0, 255, 255, 0]).expect("CMYK surface");
+    let psd_cmyk = eikopixel_psd::eikopixel::PsdDocument::from_surface(&cmyk)
+        .expect("CMYK PSD encodes")
+        .to_bytes()
+        .expect("CMYK PSD serializes");
+    let (_png, report) =
+        convert(&psd_cmyk, Format::Psd, Format::Png).expect("CMYK PSD -> PNG converts");
+    assert!(
+        report
+            .entries()
+            .iter()
+            .any(|entry| entry.code == "colorspace_converted"),
+        "CMYK PSD -> PNG must record colorspace_converted, got {report}"
     );
 }
 

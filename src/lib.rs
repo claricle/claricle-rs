@@ -15,6 +15,7 @@
 //! eikopixel -> eikogram::tracing -> eikogram   (raster -> vector tracing)
 //! eikopixel-png <-> eikopixel <-> eikopixel-dib (PNG <-> DIB raster lane)
 //! eikopixel-jpeg/webp/tiff/gif/bmp/avif/jxl/heic -> eikopixel (codec raster lane)
+//! eikopixel-psd <-> eikopixel                 (PSD raster lane)
 //! eikomatrix-qr -> eikomatrix -> eikogram / eikopixel (QR lane)
 //! ```
 //!
@@ -54,25 +55,26 @@
 //! (`ToMatrix` / `FromMatrix`) and the QR projections onto the drawing and
 //! surface super-models.
 //!
-//! | from \ to | `svg` | `emf` | `cgm` | `pdf` | `ps` | `wmf` | `png` | `dib` | `jpeg` | `webp` | `tiff` | `gif` | `bmp` | `avif` | `jxl` | `heic` | `qr` |
-//! |-----------|-------|-------|-------|-------|------|-------|-------|-------|--------|--------|--------|-------|-------|--------|-------|--------|------|
-//! | `svg`     | —     | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
-//! | `emf`     | YES   | —     | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
-//! | `cgm`     | YES   | YES   | —     | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
-//! | `pdf`     | YES   | YES   | YES   | —     | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
-//! | `ps`      | YES   | YES   | YES   | YES   | —    | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
-//! | `wmf`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
-//! | `png`     | YES   | YES   | YES   | YES   | YES  | —     | —     | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
-//! | `dib`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | —     | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
-//! | `jpeg`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | —      | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
-//! | `webp`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | —      | YES    | YES   | YES   | YES    | YES   | YES    | YES  |
-//! | `tiff`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | —      | YES   | YES   | YES    | YES   | YES    | YES  |
-//! | `gif`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | —     | YES   | YES    | YES   | YES    | YES  |
-//! | `bmp`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | —     | YES    | YES   | YES    | YES  |
-//! | `avif`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | —      | YES   | YES    | YES  |
-//! | `jxl`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | —      | YES    | YES  |
-//! | `heic`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | —     | YES  |
-//! | `qr`      | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES   | —    |
+//! | from \ to | `svg` | `emf` | `cgm` | `pdf` | `ps` | `wmf` | `png` | `dib` | `jpeg` | `webp` | `tiff` | `gif` | `bmp` | `avif` | `jxl` | `heic` | `psd` | `qr` |
+//! |-----------|-------|-------|-------|-------|------|-------|-------|-------|--------|--------|--------|-------|-------|--------|-------|--------|-------|------|
+//! | `svg`     | —     | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES  |
+//! | `emf`     | YES   | —     | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES  |
+//! | `cgm`     | YES   | YES   | —     | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES  |
+//! | `pdf`     | YES   | YES   | YES   | —     | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES  |
+//! | `ps`      | YES   | YES   | YES   | YES   | —    | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES  |
+//! | `wmf`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES  |
+//! | `png`     | YES   | YES   | YES   | YES   | YES  | —     | —     | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES  |
+//! | `dib`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | —     | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES  |
+//! | `jpeg`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | —      | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES  |
+//! | `webp`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | —      | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES  |
+//! | `tiff`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | —      | YES   | YES   | YES    | YES    | YES   | YES   | YES  |
+//! | `gif`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | —     | YES   | YES    | YES    | YES    | YES   | YES  |
+//! | `bmp`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | —     | YES    | YES    | YES    | YES   | YES  |
+//! | `avif`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | —      | YES   | YES    | YES   | YES  |
+//! | `jxl`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | —      | YES    | YES   | YES  |
+//! | `heic`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | —     | YES   | YES  |
+//! | `psd`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | —     | YES  |
+//! | `qr`      | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | —    |
 //!
 //! * **Vector (`Svg`, `Emf`, `Cgm`, `Pdf`, `Ps`, `Wmf`)** — every ordered pair
 //!   composes `source -> Drawing -> target`: SVG through the `eikogram-svg`
@@ -87,7 +89,7 @@
 //!   so every pair targeting `wmf` answers [`Error::Unsupported`]. CGM input
 //!   accepts both the binary and the clear-text encodings.
 //! * **Raster (`Png`, `Dib`, `Jpeg`, `Webp`, `Tiff`, `Gif`, `Bmp`, `Avif`,
-//!   `Jxl`, `Heic`)** — the hub's raster surface is the `eikopixel` 0.2
+//!   `Jxl`, `Heic`, `Psd`)** — the hub's raster surface is the `eikopixel` 0.2
 //!   [`Surface`](eikopixel::Surface). The eight published codec crates —
 //!   `eikopixel-jpeg` 0.1.0, `eikopixel-webp` 0.1.0, `eikopixel-tiff` 0.1.0,
 //!   `eikopixel-gif` 0.1.0, `eikopixel-bmp` 0.1.0, `eikopixel-avif` 0.1.0,
@@ -97,7 +99,15 @@
 //!   AVIF lossy quality 80 at speed 6 with alpha quality 80, JPEG XL
 //!   lossless at distance 0 with effort 2, and HEIC lossy quality 80 in
 //!   YCbCr 4:2:0 at medium speed), and their decode/encode `LossReport`s
-//!   compose into the hub's report. `Png` and `Dib` still
+//!   compose into the hub's report. `Psd` projects through `eikopixel-psd`
+//!   0.1.0: decode parses the PSD/PSB document and projects its stored merged
+//!   composite (`PsdDocument::merged_surface`, never a layer composite; a
+//!   layered document records `layers_flattened`, plus `layer_effects_dropped`
+//!   when layers carry effects, and a placeholder merged composite records
+//!   `no_real_merged_data`), and encode writes a flattened PSD/PSB from the
+//!   surface (`eikopixel::FromSurface for PsdDocument`, with any surface ICC
+//!   profile embedded as resource 1039; a non-opaque alpha surface is written
+//!   as one `Composite` layer plus its merged composite). `Png` and `Dib` still
 //!   project through the `eikopixel-png` 0.2.0 and `eikopixel-dib` 0.1.0
 //!   models on the `eikopixel` 0.1 line (as do `eikogram` and
 //!   `eikomatrix-qr`); the hub bridges the two surface models at that
@@ -200,6 +210,17 @@
 //!   `multi_page_first_page_only`, `associated_alpha`, `palette_quantisation`,
 //!   `alpha_binarized`, and `colorspace_converted`; an entry without the
 //!   codecs' `code: detail` prefix is recorded as `codec-loss`;
+//! * `psd` sources — the PSD/PSB merged-composite projection records the
+//!   `eikopixel-psd` 0.1.0 stable loss codes for what the stored composite
+//!   could not keep: `layers_flattened`, `layer_effects_dropped`,
+//!   `no_real_merged_data`, `bit_depth_reduced`, `bit_depth_converted`,
+//!   `colorspace_converted`, `alpha_dropped`, and `decode_failed`; a
+//!   document whose colour mode or bit depth has no surface representation
+//!   refuses with `unsupported_colorspace` / `unsupported_bit_depth`, and a
+//!   surface `eikopixel-psd` cannot encode (indexed-8, a colour space that
+//!   contradicts the colour type, or zero/over-limit dimensions) refuses
+//!   with `unsupported_colorspace` / `unsupported_dimensions`; an entry
+//!   without the `code: detail` prefix is recorded as `codec-loss`;
 //! * every raster -> vector pair — the tracer records what the pixel grid
 //!   cannot represent: partial-alpha pixels (`partial-alpha`), more distinct
 //!   colours than the colour-band threshold (`color-bands`), dropped small
@@ -252,6 +273,10 @@ pub enum Format {
     Avif,
     Jxl,
     Heic,
+    /// Adobe Photoshop PSD/PSB through `eikopixel-psd` 0.1.0: the stored
+    /// merged composite as the source and a flattened PSD/PSB as the target
+    /// (both projected through the `eikopixel` 0.2 pixel surface).
+    Psd,
     /// A QR symbol; the bytes are the standalone PNG rendering of the
     /// symbol (`eikomatrix_qr::to_png` with default options).
     Qr,
@@ -260,7 +285,7 @@ pub enum Format {
 impl Format {
     /// The format's lower-case name (`svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`,
     /// `png`, `dib`, `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`,
-    /// `heic`, `qr`).
+    /// `heic`, `psd`, `qr`).
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
@@ -280,6 +305,7 @@ impl Format {
             Format::Avif => "avif",
             Format::Jxl => "jxl",
             Format::Heic => "heic",
+            Format::Psd => "psd",
             Format::Qr => "qr",
         }
     }
@@ -310,6 +336,7 @@ impl Format {
                 | Format::Avif
                 | Format::Jxl
                 | Format::Heic
+                | Format::Psd
         )
     }
 
@@ -701,6 +728,7 @@ pub fn conform(
         | Format::Avif
         | Format::Jxl
         | Format::Heic
+        | Format::Psd
         | Format::Qr => Err(Error::NoConformLens { format: from }),
     }
 }
@@ -748,6 +776,7 @@ fn conform_profiles(format: Format) -> Vec<&'static str> {
         | Format::Avif
         | Format::Jxl
         | Format::Heic
+        | Format::Psd
         | Format::Qr => Vec::new(),
     }
 }
@@ -951,6 +980,7 @@ fn drawing_from(bytes: &[u8], format: Format, loss: &mut LossReport) -> Result<D
         | Format::Avif
         | Format::Jxl
         | Format::Heic
+        | Format::Psd
         | Format::Qr => Err(Error::Unsupported {
             from: format,
             to: format,
@@ -1040,6 +1070,7 @@ fn drawing_to(drawing: &Drawing, format: Format) -> Result<(Vec<u8>, LossReport)
         | Format::Avif
         | Format::Jxl
         | Format::Heic
+        | Format::Psd
         | Format::Qr => Err(Error::Unsupported {
             from: format,
             to: format,
@@ -1121,6 +1152,24 @@ fn surface_from(
             eikopixel_heic::decode(bytes).map_err(|error| error.to_string()),
             loss,
         ),
+        Format::Psd => {
+            let document =
+                eikopixel_psd::eikopixel::PsdDocument::parse(bytes).map_err(|report| {
+                    Error::Decode {
+                        format,
+                        detail: report.to_string(),
+                    }
+                })?;
+            match document.merged_surface() {
+                Ok((surface, report)) => {
+                    loss.merge(lift_codec_loss(report));
+                    Ok(surface)
+                }
+                Err(report) => Err(Error::Projection {
+                    loss: lift_codec_loss(report),
+                }),
+            }
+        }
         Format::Svg
         | Format::Emf
         | Format::Cgm
@@ -1459,6 +1508,19 @@ fn surface_to(
             eikopixel_heic::encode(surface, &eikopixel_heic::EncodeOptions::default())
                 .map_err(|error| error.to_string()),
         ),
+        Format::Psd => {
+            let document =
+                eikopixel_psd::eikopixel::PsdDocument::from_surface(surface).map_err(|report| {
+                    Error::Projection {
+                        loss: lift_codec_loss(report),
+                    }
+                })?;
+            let bytes = document.to_bytes().map_err(|error| Error::Serialize {
+                format,
+                detail: error.to_string(),
+            })?;
+            Ok((bytes, LossReport::faithful()))
+        }
         Format::Svg
         | Format::Emf
         | Format::Cgm
@@ -1548,7 +1610,8 @@ fn matrix_from(bytes: &[u8], format: Format, loss: &mut LossReport) -> Result<Qr
         | Format::Bmp
         | Format::Avif
         | Format::Jxl
-        | Format::Heic => {
+        | Format::Heic
+        | Format::Psd => {
             let surface = surface_from(bytes, format, loss)?;
             let legacy =
                 surface_to_legacy(&surface, loss).map_err(|loss| Error::Projection { loss })?;
@@ -1582,7 +1645,8 @@ fn matrix_to(matrix: &QrMatrix, to: Format) -> Result<(Vec<u8>, LossReport), Err
         | Format::Bmp
         | Format::Avif
         | Format::Jxl
-        | Format::Heic => {
+        | Format::Heic
+        | Format::Psd => {
             let surface = matrix.to_surface().map_err(|loss| Error::Projection {
                 loss: lift_surface_loss(loss),
             })?;
@@ -1641,7 +1705,7 @@ fn is_loss_code(code: &str) -> bool {
 mod tests {
     use super::*;
 
-    const FORMATS: [Format; 17] = [
+    const FORMATS: [Format; 18] = [
         Format::Svg,
         Format::Emf,
         Format::Cgm,
@@ -1658,10 +1722,11 @@ mod tests {
         Format::Avif,
         Format::Jxl,
         Format::Heic,
+        Format::Psd,
         Format::Qr,
     ];
 
-    const RASTERS: [Format; 10] = [
+    const RASTERS: [Format; 11] = [
         Format::Png,
         Format::Dib,
         Format::Jpeg,
@@ -1672,6 +1737,7 @@ mod tests {
         Format::Avif,
         Format::Jxl,
         Format::Heic,
+        Format::Psd,
     ];
 
     #[test]

@@ -12,7 +12,7 @@ use claricle::{Format, LossReport};
 use serde::Serialize;
 
 /// The hub's formats in canonical order (the order [`formats`] answers in).
-pub const FORMATS: [Format; 17] = [
+pub const FORMATS: [Format; 18] = [
     Format::Svg,
     Format::Emf,
     Format::Cgm,
@@ -29,20 +29,22 @@ pub const FORMATS: [Format; 17] = [
     Format::Avif,
     Format::Jxl,
     Format::Heic,
+    Format::Psd,
     Format::Qr,
 ];
 
 /// The format names in canonical order: `["svg", "emf", "cgm", "pdf", "ps",
 /// "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "avif", "jxl",
-/// "heic", "qr"]`.
+/// "heic", "psd", "qr"]`.
 #[must_use]
 pub fn formats() -> Vec<&'static str> {
     FORMATS.iter().map(|format| format.name()).collect()
 }
 
 /// Resolves a format name (`svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`,
-/// `dib`, `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`, `heic`, `qr`)
-/// to its hub [`Format`]. Matching ignores surrounding whitespace and case.
+/// `dib`, `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`, `heic`, `psd`,
+/// `qr`) to its hub [`Format`]. Matching ignores surrounding whitespace and
+/// case.
 ///
 /// # Errors
 ///
@@ -383,7 +385,7 @@ mod tests {
             formats(),
             [
                 "svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff",
-                "gif", "bmp", "avif", "jxl", "heic", "qr"
+                "gif", "bmp", "avif", "jxl", "heic", "psd", "qr"
             ]
         );
     }
@@ -428,6 +430,16 @@ mod tests {
         assert_eq!(supports("avif", "avif"), Ok(false));
         assert_eq!(supports("jxl", "wmf"), Ok(false));
         assert_eq!(supports("heic", "wmf"), Ok(false));
+        // PSD joins every raster/vector/matrix pair with a writer.
+        assert_eq!(supports("psd", "png"), Ok(true));
+        assert_eq!(supports("png", "psd"), Ok(true));
+        assert_eq!(supports("psd", "svg"), Ok(true));
+        assert_eq!(supports("svg", "psd"), Ok(true));
+        assert_eq!(supports("psd", "qr"), Ok(true));
+        assert_eq!(supports("qr", "psd"), Ok(true));
+        assert_eq!(supports("psd", "psd"), Ok(false));
+        assert_eq!(supports("psd", "wmf"), Ok(false));
+        assert_eq!(supports("wmf", "psd"), Ok(true));
         // Format names are matched case-insensitively.
         assert_eq!(supports("SVG", " PNG "), Ok(true));
         assert_eq!(supports("WMF", "svg"), Ok(true));
@@ -510,6 +522,30 @@ mod tests {
                 .expect("SVG output is UTF-8")
                 .contains("<svg"));
         }
+    }
+
+    #[test]
+    fn convert_svg_to_psd_and_back_through_the_raster_lane() {
+        let psd = convert(SIMPLE_SVG.as_bytes(), "svg", "psd")
+            .expect("svg -> psd converts through the raster lane");
+        assert!(
+            psd.bytes.starts_with(b"8BPS"),
+            "PSD output signature: {:?}",
+            &psd.bytes[..psd.bytes.len().min(4)]
+        );
+        assert!(psd.loss.faithful, "svg -> psd loss: {:?}", psd.loss);
+        let png = convert(&psd.bytes, "psd", "png").expect("psd -> png converts");
+        assert!(png.bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        // The full-canvas rectangle rasterizes to an opaque surface, so the
+        // PSD is a flat merged composite and reads back faithfully.
+        assert!(png.loss.faithful, "psd -> png loss: {:?}", png.loss);
+        let svg = convert(&psd.bytes, "psd", "svg").expect("psd -> svg traces");
+        assert!(std::str::from_utf8(&svg.bytes)
+            .expect("SVG output is UTF-8")
+            .contains("<svg"));
+        let decode = convert(b"not a psd", "psd", "png").expect_err("garbage PSD input");
+        assert_eq!(decode.kind(), "decode");
+        assert_eq!(decode.to_json()["format"], "psd");
     }
 
     #[test]

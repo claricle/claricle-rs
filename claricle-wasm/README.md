@@ -34,7 +34,7 @@ import { convert, convertPage, supports, formats, conform, repair } from "claric
 ```
 
 ```js
-formats();                     // ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "avif", "jxl", "heic", "qr"]
+formats();                     // ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "avif", "jxl", "heic", "psd", "qr"]
 supports("svg", "png");        // true
 supports("png", "svg");        // true (raster -> vector tracing through the drawing model)
 supports("svg", "svg");        // false (same format)
@@ -86,7 +86,7 @@ import init, { convert, convertPage, supports, formats, conform, repair } from "
 
 await init();
 
-formats();                          // ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "avif", "jxl", "heic", "qr"]
+formats();                          // ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "avif", "jxl", "heic", "psd", "qr"]
 const { bytes, loss } = convert(inputBytes, "svg", "png");
 ```
 
@@ -105,16 +105,16 @@ The `web` output is plain ES modules (`claricle_wasm.js` + `claricle_wasm_bg.was
 ## JavaScript API
 
 * `formats()` — the hub's format names in canonical order:
-  `["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "avif", "jxl", "heic", "qr"]`.
+  `["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "avif", "jxl", "heic", "psd", "qr"]`.
 * `supports(from, to)` — whether the hub converts that pair. Format names are
-  matched case-insensitively and ignore surrounding whitespace. 256 of the 289
-  distinct ordered pairs of the 17 formats are wired; same-format pairs and
+  matched case-insensitively and ignore surrounding whitespace. 289 of the 324
+  distinct ordered pairs of the 18 formats are wired; same-format pairs and
   every pair targeting `wmf` (the hub has no WMF writer) are `false`.
   An unknown format name throws `ArgumentError` (`kind: "invalid_format"`).
 * `convert(bytes, from, to)` — converts `bytes` through the hub and returns
   `{ bytes: Uint8Array, loss: { faithful, entries: [{ code, detail }] } }`.
   Format names are `svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`, `dib`, `jpeg`,
-  `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`, `heic`, `qr`
+  `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`, `heic`, `psd`, `qr`
   (`ps` also reads EPS source; `wmf` is a source-only vector format). Every
   supported pair either returns bytes with
   a loss report or throws a loud `ProjectionError` carrying the loss report;
@@ -212,9 +212,10 @@ Common loss codes, by lane:
 | page selection (`convertPage`) | `page-out-of-range`, `page-selection-unsupported` |
 | wmf source | `wmf-record-malformed`, `wmf-record-unsupported`, `wmf-escape-unsupported`, `wmf-version-unsupported`, `wmf-dib-version-unsupported`, `wmf-placeable-checksum-mismatch`, `wmf-map-mode-unsupported`, `wmf-scale-extent-invalid`, `wmf-object-invalid`, `wmf-object-table-full`, `wmf-stock-object-unknown`, `wmf-restore-dc-invalid`, `wmf-clip-exclude-unsupported`, `wmf-region-invert-unsupported`, `wmf-region-frame-unsupported`, `wmf-flood-fill-unsupported`, `wmf-raster-op-unsupported`, `wmf-bitmap-source-absent`, `wmf-bitmap-crop-unsupported`, `wmf-dib-unsupported`, `wmf-palette-missing`, `wmf-palette-not-selected`, `wmf-poly-invalid`, `wmf-text-glyph-index`, `wmf-text-charset-unsupported`, `wmf-text-spacing-ignored`, `wmf-text-options-unsupported`, `wmf-pen-style-unsupported`, `wmf-brush-style-unsupported`, `wmf-rop2-unsupported`, `wmf-poly-fill-mode-unsupported`, `wmf-layout-unsupported`, `wmf-playback` (`Error::Projection` on a whole-projection playback failure) |
 | matrix (`qr`) | `empty-matrix` |
-| vector -> raster (`svg`/`emf`/`cgm`/`pdf`/`ps`/`wmf` -> `png`/`dib`/`jpeg`/`webp`/`tiff`/`gif`/`bmp`/`avif`/`jxl`/`heic`) | `text`, `image`, `pattern-fill`, `hatch-fill`, `clip-from-path` |
+| vector -> raster (`svg`/`emf`/`cgm`/`pdf`/`ps`/`wmf` -> `png`/`dib`/`jpeg`/`webp`/`tiff`/`gif`/`bmp`/`avif`/`jxl`/`heic`/`psd`) | `text`, `image`, `pattern-fill`, `hatch-fill`, `clip-from-path` |
 | codec raster (`jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`, `heic` decode and encode) | `lossy_compression`, `alpha_dropped`, `chroma_subsampling`, `metadata_dropped`, `bit_depth_reduced`, `animation_first_frame_only`, `multi_page_first_page_only`, `associated_alpha`, `palette_quantisation`, `alpha_binarized`, `colorspace_converted`, `codec-loss` |
-| raster -> vector (tracing `png`/`dib`/`jpeg`/`webp`/`tiff`/`gif`/`bmp`/`avif`/`jxl`/`heic` -> vector) | `partial-alpha`, `color-bands`, `small-region`, `polygon-limit`, `vertex-limit`, `color-space`, `empty-surface` |
+| PSD (`psd` decode/encode via `eikopixel-psd`) | `layers_flattened`, `layer_effects_dropped`, `no_real_merged_data`, `bit_depth_reduced`, `bit_depth_converted`, `colorspace_converted`, `alpha_dropped`, `decode_failed`, `unsupported_colorspace`, `unsupported_bit_depth`, `unsupported_dimensions`, `codec-loss` |
+| raster -> vector (tracing `png`/`dib`/`jpeg`/`webp`/`tiff`/`gif`/`bmp`/`avif`/`jxl`/`heic`/`psd` -> vector) | `partial-alpha`, `color-bands`, `small-region`, `polygon-limit`, `vertex-limit`, `color-space`, `empty-surface` |
 
 See the root `README.md` for the full per-format matrix and loss rules.
 
@@ -261,7 +262,7 @@ model and projection (`eikogram-svg`, `eikogram-emf` EMF and WMF,
 `eikogram-cgm`, `eikogram-pdf`, `eikogram-ps`, `eikopixel-png`,
 `eikopixel-dib`, `eikopixel-jpeg`, `eikopixel-webp`, `eikopixel-tiff`,
 `eikopixel-gif`, `eikopixel-bmp`, `eikopixel-avif`, `eikopixel-jxl`,
-`eikopixel-heic`, `eikomatrix-qr`), the rasterization and
+`eikopixel-heic`, `eikopixel-psd`, `eikomatrix-qr`), the rasterization and
 tracing lanes, and the PDF/CGM/PostScript/SVG/PNG/EMF conformance lenses. There is no per-format tree
 shaking: `claricle_wasm_bg.wasm` is the full hub.
 
@@ -301,7 +302,7 @@ fetches it asynchronously in `init()`.
   supports, the raster and tracing lanes, PNG <-> DIB, SVG -> EMF, PDF/PS/EPS,
   WMF and CGM sources, multi-page PDF `convertPage` selection, the QR lane,
   conformance (PDF/CGM/PostScript/SVG/PNG/EMF), loss reports, the error
-  mapping and every pair of the 17x17 conversion matrix.
+  mapping and every pair of the 18x18 conversion matrix.
 
 The crate is `crate-type = ["cdylib", "rlib"]` so the same source builds for
 `wasm32-unknown-unknown` and runs natively under `cargo test`.
