@@ -1,4 +1,4 @@
-# claricle-wasm — WebAssembly bindings for the claricle hub
+# claricle — WebAssembly bindings for the claricle hub
 
 wasm-bindgen bindings over the `claricle` hub crate in this workspace
 (`claricle` 0.4.4, `../`): conversion, capability queries, conformance and
@@ -10,10 +10,10 @@ browser.
 ### npm (Node.js)
 
 ```sh
-npm install claricle-wasm
+npm install claricle
 ```
 
-The npm package `claricle-wasm` (version 0.1.0, matching the crate) ships the
+The npm package `claricle` (version 0.1.0, matching the crate) ships the
 wasm-bindgen `nodejs` build:
 
 * `claricle_wasm.js` — the CommonJS entry (`main`/`module`), with the
@@ -27,10 +27,10 @@ works with `require` and with ES module `import` (no `init()` step):
 
 ```js
 // CommonJS
-const { convert, convertPage, supports, formats, conform, repair } = require("claricle-wasm");
+const { convert, convertPage, supports, formats, conform, repair } = require("claricle");
 
 // ES modules (Node resolves the CommonJS entry and exposes its named exports)
-import { convert, convertPage, supports, formats, conform, repair } from "claricle-wasm";
+import { convert, convertPage, supports, formats, conform, repair } from "claricle";
 ```
 
 ```js
@@ -275,7 +275,7 @@ and PostScript-lens additions; the current module is larger):
 * `claricle_wasm_bg.wasm` after `wasm-opt -Oz` (binaryen 130): 2,154,570 bytes
   (2.05 MiB), a 14.7% reduction (2.41 vs 2.05 MiB);
 * `npm pack` tarball: about 847 kB, about 2.18 MB unpacked, 7 files
-  (`claricle-wasm-0.1.0.tgz`).
+  (`claricle-0.1.0.tgz`).
 
 `wasm-opt` is optional: when it is on `PATH` (or `WASM_OPT` is set) the build
 script runs `wasm-opt -Oz` on `claricle_wasm_bg.wasm`; without it the
