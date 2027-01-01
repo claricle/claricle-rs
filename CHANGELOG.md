@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Multi-page PDF source selection: convert_page(bytes, from, to, page) selects
+  a zero-based PDF page through eikogram-pdf page_to_drawing and composes the
+  existing vector/raster/QR target lanes; out-of-range pages return
+  Error::Projection with loss page-out-of-range (non-PDF page > 0:
+  page-selection-unsupported). Exposed as the optional page argument of the
+  claricle_convert MCP tool and the wasm convertPage export.
+
+### Added
+
 - EMF conformance in the hub: Format::Emf now runs the claricle EMF lens
   (profiles emf, emf-strict, emf-tolerant) with 23 requirement ids covering
   header fields, record framing, EOF, trailing/unframed bytes, parse

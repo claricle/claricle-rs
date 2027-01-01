@@ -273,7 +273,7 @@ dependencies = [
 
 [[package]]
 name = "claricle"
-version = "0.4.12"
+version = "0.4.13"
 dependencies = [
  "eikogram",
  "eikogram-cgm",
