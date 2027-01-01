@@ -443,11 +443,11 @@ pure-Rust surface (`claricle-wasm/src/api.rs`) is unit-tested natively; see
 ### npm (Node.js)
 
 ```sh
-npm install claricle-wasm
+npm install claricle
 ```
 
 ```js
-const { convert, convertPage, supports, formats, conform, repair } = require("claricle-wasm");
+const { convert, convertPage, supports, formats, conform, repair } = require("claricle");
 
 formats();                  // ["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "avif", "jxl", "heic", "qr"]
 supports("svg", "png");    // true
@@ -460,7 +460,7 @@ const fixed = repair(svgBytes, "svg");
 // fixed: { bytes: Uint8Array, fixes: [{ code, message, details }], changed: boolean }
 ```
 
-The npm package (`claricle-wasm` 0.1.0) ships the wasm-bindgen `nodejs`
+The npm package (`claricle` 0.1.0) ships the wasm-bindgen `nodejs`
 build (`claricle_wasm.js`, `claricle_wasm.d.ts`, `claricle_wasm_bg.wasm`).
 Byte inputs and outputs are `Uint8Array`s (a Node `Buffer` works too); the
 wasm API does not use base64.

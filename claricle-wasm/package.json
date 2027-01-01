@@ -1,5 +1,5 @@
 {
-  "name": "claricle-wasm",
+  "name": "claricle",
   "version": "0.1.0",
   "description": "WebAssembly bindings for the claricle hub: convert, supports, formats and conform",
   "license": "BSD-2-Clause",
