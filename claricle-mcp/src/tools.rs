@@ -179,8 +179,10 @@ pub fn definitions() -> Vec<Tool> {
                           structural), cgm (profile webcgm21), ps (profiles postscript-level-1, \
                           postscript-level-2, postscript-level-3; default from the source's \
                           %%LanguageLevel), svg (profiles svg_2_secure_static, alias \
-                          svg-secure-static; default svg_2_secure_static) and png (profiles png, \
-                          aliases png-1.2 and png1; default png; report profile id png-1.2). \
+                          svg-secure-static; default svg_2_secure_static), png (profiles png, \
+                          aliases png-1.2 and png1; default png; report profile id png-1.2) and \
+                          emf (profiles emf (default, structural), emf-strict, emf-tolerant; \
+                          report profile id equal to the resolved profile name). \
                           Other formats answer a no_conform_lens error, never a fake pass.",
             input_schema: json!({
                 "type": "object",
@@ -698,6 +700,12 @@ mod tests {
             .expect("png is listed");
         assert_eq!(png["kind"], "raster");
         assert_eq!(png["conform_lens"], true);
+        let emf = formats
+            .iter()
+            .find(|format| format["name"] == "emf")
+            .expect("emf is listed");
+        assert_eq!(emf["kind"], "vector");
+        assert_eq!(emf["conform_lens"], true);
         let qr = formats
             .iter()
             .find(|format| format["name"] == "qr")

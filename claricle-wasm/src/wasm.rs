@@ -102,8 +102,10 @@ pub fn formats() -> Vec<String> {
 /// `cgm` (`webcgm21`), `ps` (`postscript-level-1`, `postscript-level-2`,
 /// `postscript-level-3`; default from the source's `%%LanguageLevel`), `svg`
 /// (`svg_2_secure_static`, alias `svg-secure-static`; default
-/// `svg_2_secure_static`) and `png` (`png`, aliases `png-1.2` and `png1`;
-/// default `png`; report profile id `png-1.2`).
+/// `svg_2_secure_static`), `png` (`png`, aliases `png-1.2` and `png1`;
+/// default `png`; report profile id `png-1.2`) and `emf` (`emf` (default,
+/// structural), `emf-strict`, `emf-tolerant`; report profile id equal to
+/// the resolved profile name).
 ///
 /// Throws a JS `Error` on failure (`err.kind`: `no_conform_lens`,
 /// `unknown_profile`, `decode`, `invalid_format`; `err.name` is the matching

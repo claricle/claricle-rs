@@ -1,7 +1,8 @@
 //! The hub's conformance entry point: claricle::conform composes the
 //! folded Rust conformance lenses (eikogram_pdf::conform,
 //! eikogram_cgm::conform, eikogram_ps::conform, eikogram_svg::conform) and
-//! the hub's own PNG chunk-walk lens (claricle::png_conform) and returns
+//! the hub's own PNG chunk-walk and EMF metafile lenses
+//! (claricle::png_conform, claricle::emf_conform) and returns
 //! diagnostics-v1 lens_core reports.
 
 use claricle::lens_core::{Location, Report, Severity};
@@ -1475,12 +1476,859 @@ fn png_conform_is_deterministic() {
     );
 }
 
+// ---- EMF ---------------------------------------------------------------
+
+const EMF_SIGNATURE: u32 = 0x464D_4520;
+
+/// An 88-byte EMR_HEADER record with valid fields: non-empty bounds and
+/// frame, the `" EMF"` signature, the supported version, non-positive-check
+/// device and millimeter sizes, and the given header counters.
+fn emf_header(n_size: u32, n_bytes: u32, n_records: u32) -> Vec<u8> {
+    let mut out = Vec::new();
+    let word = |out: &mut Vec<u8>, value: u32| out.extend_from_slice(&value.to_le_bytes());
+    word(&mut out, 1); // EMR_HEADER
+    word(&mut out, n_size);
+    for value in [0i32, 0, 10, 10] {
+        word(&mut out, value as u32);
+    }
+    for value in [0i32, 0, 100, 100] {
+        word(&mut out, value as u32);
+    }
+    word(&mut out, EMF_SIGNATURE);
+    word(&mut out, 0x0001_0000);
+    word(&mut out, n_bytes);
+    word(&mut out, n_records);
+    out.extend_from_slice(&1u16.to_le_bytes()); // nHandles
+    out.extend_from_slice(&0u16.to_le_bytes()); // Reserved
+    word(&mut out, 0); // nDescription
+    word(&mut out, 0); // offDescription
+    word(&mut out, 0); // nPalEntries
+    for value in [10i32, 10] {
+        word(&mut out, value as u32);
+    }
+    for value in [3i32, 3] {
+        word(&mut out, value as u32);
+    }
+    assert_eq!(out.len(), 88);
+    out
+}
+
+/// The 20-byte EMR_EOF record (SizeLast equals Size).
+fn emf_eof() -> Vec<u8> {
+    let mut out = Vec::new();
+    for value in [14u32, 20, 0, 0, 20] {
+        out.extend_from_slice(&value.to_le_bytes());
+    }
+    out
+}
+
+/// A minimal valid EMF: an 88-byte EMR_HEADER and a 20-byte EMR_EOF.
+fn minimal_emf() -> Vec<u8> {
+    let mut bytes = emf_header(88, 108, 2);
+    bytes.extend_from_slice(&emf_eof());
+    bytes
+}
+
+/// A raw EMF record of `record_type` carrying `payload` bytes.
+fn emf_record(record_type: u32, payload: &[u8]) -> Vec<u8> {
+    let size = 8 + payload.len();
+    let mut out = Vec::new();
+    out.extend_from_slice(&record_type.to_le_bytes());
+    out.extend_from_slice(&(size as u32).to_le_bytes());
+    out.extend_from_slice(payload);
+    out
+}
+
+/// An EMF document with `extension` bytes after the 88-byte fixed header
+/// (header extensions or padding) and `records` after the header record.
+/// Header `nSize`, `Bytes` and `Records` match the assembled bytes.
+fn emf_document(extension: &[u8], records: &[Vec<u8>]) -> Vec<u8> {
+    let n_size = 88 + extension.len();
+    let total: usize = n_size + records.iter().map(Vec::len).sum::<usize>();
+    let mut bytes = emf_header(n_size as u32, total as u32, 1 + records.len() as u32);
+    bytes.extend_from_slice(extension);
+    for record in records {
+        bytes.extend_from_slice(record);
+    }
+    bytes
+}
+
+fn patch_u32(bytes: &mut [u8], offset: usize, value: u32) {
+    bytes[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+#[test]
+fn emf_conform_returns_a_diagnostics_v1_report() {
+    let report = conform(&minimal_emf(), Format::Emf, None).expect("lens runs");
+    assert!(report.is_valid(), "{report:?}");
+    assert_eq!(report.producer.name, "claricle");
+    assert_eq!(report.producer.version, env!("CARGO_PKG_VERSION"));
+    assert_eq!(report.profile.id, "emf");
+    assert_eq!(
+        report.profile.citations[0].uri,
+        claricle::emf_conform::MS_EMF_URI
+    );
+    assert!(report.diagnostics().is_empty());
+    let parsed = Report::from_json(&report.to_json()).expect("report round-trips");
+    assert_eq!(parsed, report);
+}
+
+#[test]
+fn emf_profiles_accept_the_structural_strict_and_tolerant_names() {
+    let bytes = minimal_emf();
+    let default = conform(&bytes, Format::Emf, None).expect("default profile runs");
+    assert_eq!(default.profile.id, "emf");
+    assert_eq!(
+        conform(&bytes, Format::Emf, Some("emf")).expect("the emf profile runs"),
+        default
+    );
+    let strict = conform(&bytes, Format::Emf, Some("emf-strict")).expect("emf-strict runs");
+    assert_eq!(strict.profile.id, "emf-strict");
+    assert!(strict.is_valid());
+    assert!(strict.diagnostics().is_empty());
+    let tolerant = conform(&bytes, Format::Emf, Some("emf-tolerant")).expect("emf-tolerant runs");
+    assert_eq!(tolerant.profile.id, "emf-tolerant");
+    assert!(tolerant.is_valid());
+    assert!(tolerant.diagnostics().is_empty());
+
+    let error = conform(&bytes, Format::Emf, Some("emf-loose")).expect_err("unknown profile");
+    assert_eq!(
+        error,
+        Error::UnknownProfile {
+            format: Format::Emf,
+            profile: "emf-loose".to_string()
+        }
+    );
+    let message = error.to_string();
+    assert!(
+        message.contains("unknown profile `emf-loose` for emf"),
+        "{message}"
+    );
+    assert!(
+        message.contains("known profiles: emf, emf-strict, emf-tolerant"),
+        "{message}"
+    );
+
+    // The profile is resolved before the bytes are inspected.
+    let error = conform(b"not an emf", Format::Emf, Some("emf-loose"))
+        .expect_err("the profile is resolved before the bytes");
+    assert!(matches!(error, Error::UnknownProfile { .. }));
+}
+
+#[test]
+fn emf_conform_reports_non_emf_inputs_as_findings() {
+    let report = conform(b"", Format::Emf, None).expect("an empty input is a report finding");
+    assert!(!report.is_valid());
+    assert_eq!(requirement_ids(&report), ["emf.header.signature"]);
+    assert!(report.diagnostics()[0].message.contains("0 byte(s)"));
+
+    let report = conform(b"not an emf", Format::Emf, None).expect("garbage is a report finding");
+    assert!(!report.is_valid());
+    assert_eq!(requirement_ids(&report), ["emf.header.signature"]);
+    assert_eq!(report.diagnostics()[0].code, "signature");
+
+    // A WMF container is detected and reported as not EMF.
+    let mut wmf = 0x9AC6_CDD7u32.to_le_bytes().to_vec();
+    wmf.resize(32, 0);
+    let report = conform(&wmf, Format::Emf, None).expect("a WMF input is a report finding");
+    assert!(!report.is_valid());
+    assert_eq!(requirement_ids(&report), ["emf.header.signature"]);
+    assert!(
+        report.diagnostics()[0].message.contains("WMF"),
+        "{}",
+        report.diagnostics()[0].message
+    );
+}
+
+#[test]
+fn emf_conform_flags_invalid_header_fields() {
+    // A wrong RecordSignature is a finding (detection fails before the
+    // header decodes).
+    let mut bytes = minimal_emf();
+    bytes[40] ^= 0xff;
+    let report = conform(&bytes, Format::Emf, None).expect("the lens reports a bad signature");
+    assert!(!report.is_valid());
+    assert_eq!(requirement_ids(&report), ["emf.header.signature"]);
+    let diagnostic = &report.diagnostics()[0];
+    assert_eq!(diagnostic.code, "signature");
+    assert_eq!(diagnostic.severity, Severity::Error);
+    assert_eq!(
+        diagnostic.context.get("offset").and_then(|v| v.as_u64()),
+        Some(40)
+    );
+    assert_eq!(
+        diagnostic.context.get("field").and_then(|v| v.as_str()),
+        Some("signature")
+    );
+    assert_eq!(
+        diagnostic.context.get("expected").and_then(|v| v.as_str()),
+        Some("0x464D4520")
+    );
+    assert!(
+        diagnostic.citations[0].uri.contains("ms-emf"),
+        "{:?}",
+        diagnostic.citations
+    );
+    assert!(
+        diagnostic.citations[0]
+            .label
+            .as_deref()
+            .is_some_and(|label| label.contains("MS-EMF 2.2.9")),
+        "{:?}",
+        diagnostic.citations
+    );
+    let Some(Location::Binary(location)) = &diagnostic.location else {
+        panic!("missing binary location: {diagnostic:?}");
+    };
+    assert_eq!(location.byte_offset, Some(40));
+    assert_eq!(location.record_index, Some(0));
+    assert_eq!(location.record_type.as_deref(), Some("1"));
+
+    // A wrong Version.
+    let mut bytes = minimal_emf();
+    patch_u32(&mut bytes, 44, 0x0002_0000);
+    let report = conform(&bytes, Format::Emf, None).expect("lens runs");
+    assert!(!report.is_valid());
+    assert_eq!(requirement_ids(&report), ["emf.header.version"]);
+    assert_eq!(report.diagnostics()[0].code, "header_version");
+    assert_eq!(
+        report.diagnostics()[0]
+            .context
+            .get("actual")
+            .and_then(|v| v.as_str()),
+        Some("0x00020000")
+    );
+
+    // A non-zero Reserved field.
+    let mut bytes = minimal_emf();
+    bytes[58..60].copy_from_slice(&1u16.to_le_bytes());
+    let report = conform(&bytes, Format::Emf, None).expect("lens runs");
+    assert!(!report.is_valid());
+    assert_eq!(requirement_ids(&report), ["emf.header.reserved"]);
+    assert_eq!(report.diagnostics()[0].code, "reserved");
+
+    // Header Records count mismatch.
+    let mut bytes = minimal_emf();
+    patch_u32(&mut bytes, 52, 99);
+    let report = conform(&bytes, Format::Emf, None).expect("lens runs");
+    assert!(!report.is_valid());
+    assert_eq!(requirement_ids(&report), ["emf.header.records-count"]);
+    let diagnostic = &report.diagnostics()[0];
+    assert_eq!(diagnostic.code, "records_mismatch");
+    assert_eq!(
+        diagnostic.context.get("field").and_then(|v| v.as_str()),
+        Some("records")
+    );
+    assert_eq!(
+        diagnostic.context.get("expected").and_then(|v| v.as_u64()),
+        Some(2)
+    );
+    assert_eq!(
+        diagnostic.context.get("actual").and_then(|v| v.as_u64()),
+        Some(99)
+    );
+    assert_eq!(
+        diagnostic.context.get("offset").and_then(|v| v.as_u64()),
+        Some(52)
+    );
+
+    // Header Bytes mismatch.
+    let mut bytes = minimal_emf();
+    patch_u32(&mut bytes, 48, 99);
+    let report = conform(&bytes, Format::Emf, None).expect("lens runs");
+    assert!(!report.is_valid());
+    assert_eq!(requirement_ids(&report), ["emf.header.bytes"]);
+    let diagnostic = &report.diagnostics()[0];
+    assert_eq!(diagnostic.code, "bytes_mismatch");
+    assert_eq!(
+        diagnostic.context.get("declared").and_then(|v| v.as_u64()),
+        Some(99)
+    );
+    assert_eq!(
+        diagnostic.context.get("expected").and_then(|v| v.as_u64()),
+        Some(108)
+    );
+    assert_eq!(
+        diagnostic.context.get("actual").and_then(|v| v.as_u64()),
+        Some(99)
+    );
+
+    // Header nSize not a multiple of 4 (a 110-byte header with extension
+    // fields).
+    let bytes = emf_document(&[0u8; 22], &[emf_eof()]);
+    let report = conform(&bytes, Format::Emf, None).expect("lens runs");
+    assert_eq!(requirement_ids(&report), ["emf.header.size"]);
+    let diagnostic = &report.diagnostics()[0];
+    assert_eq!(diagnostic.code, "header_size");
+    assert_eq!(
+        diagnostic.context.get("field").and_then(|v| v.as_str()),
+        Some("size")
+    );
+    assert_eq!(
+        diagnostic.context.get("actual").and_then(|v| v.as_u64()),
+        Some(110)
+    );
+    assert_eq!(
+        diagnostic.context.get("offset").and_then(|v| v.as_u64()),
+        Some(4)
+    );
+
+    // Header nSize below the 88-byte fixed part: a parse failure finding.
+    let mut bytes = minimal_emf();
+    patch_u32(&mut bytes, 4, 80);
+    let report = conform(&bytes, Format::Emf, None).expect("a bad header size is a finding");
+    assert!(!report.is_valid());
+    assert_eq!(requirement_ids(&report), ["emf.header.size"]);
+    assert!(
+        report.diagnostics()[0].message.contains("80"),
+        "{}",
+        report.diagnostics()[0].message
+    );
+    assert!(
+        report.diagnostics()[0].message.contains("88"),
+        "{}",
+        report.diagnostics()[0].message
+    );
+
+    // The first record is not EMR_HEADER, though the signature is present.
+    let mut bytes = minimal_emf();
+    patch_u32(&mut bytes, 0, 14);
+    let report = conform(&bytes, Format::Emf, None).expect("a bad first record type is a finding");
+    assert!(!report.is_valid());
+    assert_eq!(requirement_ids(&report), ["emf.record.header-first"]);
+    assert_eq!(report.diagnostics()[0].code, "header_first");
+    assert!(report.diagnostics()[0]
+        .message
+        .contains("is not EMR_HEADER"));
+}
+
+#[test]
+fn emf_conform_flags_geometry_and_device() {
+    // Inverted Bounds (left > right).
+    let mut bytes = minimal_emf();
+    patch_u32(&mut bytes, 8, 20);
+    patch_u32(&mut bytes, 16, 10);
+    let report = conform(&bytes, Format::Emf, None).expect("lens runs");
+    assert!(!report.is_valid());
+    assert_eq!(requirement_ids(&report), ["emf.header.bounds"]);
+    let diagnostic = &report.diagnostics()[0];
+    assert_eq!(diagnostic.code, "bounds");
+    assert_eq!(diagnostic.severity, Severity::Error);
+    assert_eq!(
+        diagnostic.context.get("field").and_then(|v| v.as_str()),
+        Some("bounds")
+    );
+    assert_eq!(
+        diagnostic.context.get("offset").and_then(|v| v.as_u64()),
+        Some(8)
+    );
+    assert!(diagnostic.message.contains("inverted"));
+
+    // Empty Bounds are a warning (the report stays valid).
+    let mut bytes = minimal_emf();
+    patch_u32(&mut bytes, 8, 16);
+    patch_u32(&mut bytes, 16, 16);
+    let report = conform(&bytes, Format::Emf, None).expect("lens runs");
+    assert!(report.is_valid(), "{report:?}");
+    assert_eq!(requirement_ids(&report), ["emf.header.bounds"]);
+    assert_eq!(report.diagnostics()[0].severity, Severity::Warning);
+    assert!(report.diagnostics()[0].message.contains("empty"));
+
+    // Inverted Frame (bottom < top).
+    let mut bytes = minimal_emf();
+    patch_u32(&mut bytes, 28, 200);
+    patch_u32(&mut bytes, 36, 100);
+    let report = conform(&bytes, Format::Emf, None).expect("lens runs");
+    assert!(!report.is_valid());
+    assert_eq!(requirement_ids(&report), ["emf.header.frame"]);
+    assert_eq!(report.diagnostics()[0].code, "frame");
+    assert_eq!(
+        report.diagnostics()[0]
+            .context
+            .get("offset")
+            .and_then(|v| v.as_u64()),
+        Some(24)
+    );
+
+    // Zero reference device size.
+    let mut bytes = minimal_emf();
+    patch_u32(&mut bytes, 72, 0);
+    patch_u32(&mut bytes, 76, 0);
+    let report = conform(&bytes, Format::Emf, None).expect("lens runs");
+    assert!(!report.is_valid());
+    assert_eq!(requirement_ids(&report), ["emf.header.device"]);
+    assert_eq!(report.diagnostics()[0].code, "device");
+    assert_eq!(
+        report.diagnostics()[0]
+            .context
+            .get("offset")
+            .and_then(|v| v.as_u64()),
+        Some(72)
+    );
+    // Tolerant downgrades the advisory device finding to a warning.
+    let tolerant = conform(&bytes, Format::Emf, Some("emf-tolerant")).expect("lens runs");
+    assert!(tolerant.is_valid(), "{tolerant:?}");
+    assert_eq!(tolerant.diagnostics()[0].severity, Severity::Warning);
+    assert!(tolerant.diagnostics()[0].context.contains_key("waiver"));
+
+    // One-sided Millimeters (cx = 0, cy > 0).
+    let mut bytes = minimal_emf();
+    patch_u32(&mut bytes, 80, 0);
+    let report = conform(&bytes, Format::Emf, None).expect("lens runs");
+    assert!(!report.is_valid());
+    assert_eq!(requirement_ids(&report), ["emf.header.millimeters"]);
+    assert_eq!(report.diagnostics()[0].code, "millimeters");
+
+    // Both zero Millimeters are allowed (no reference device).
+    let mut bytes = minimal_emf();
+    patch_u32(&mut bytes, 80, 0);
+    patch_u32(&mut bytes, 84, 0);
+    let report = conform(&bytes, Format::Emf, None).expect("lens runs");
+    assert!(report.is_valid(), "{report:?}");
+    assert!(report.diagnostics().is_empty());
+}
+
+#[test]
+fn emf_conform_flags_description_and_pixel_format_bounds() {
+    // Description outside the header record.
+    let mut bytes = minimal_emf();
+    patch_u32(&mut bytes, 60, 50);
+    patch_u32(&mut bytes, 64, 100);
+    let report = conform(&bytes, Format::Emf, None).expect("lens runs");
+    assert!(!report.is_valid());
+    assert_eq!(requirement_ids(&report), ["emf.header.description"]);
+    let diagnostic = &report.diagnostics()[0];
+    assert_eq!(diagnostic.code, "description_bounds");
+    assert_eq!(
+        diagnostic.context.get("field").and_then(|v| v.as_str()),
+        Some("description")
+    );
+    assert_eq!(
+        diagnostic.context.get("offset").and_then(|v| v.as_u64()),
+        Some(60)
+    );
+
+    // Pixel format buffer outside the header record.
+    let mut extension = Vec::new();
+    extension.extend_from_slice(&16u32.to_le_bytes());
+    extension.extend_from_slice(&92u32.to_le_bytes());
+    extension.extend_from_slice(&0u32.to_le_bytes());
+    let bytes = emf_document(&extension, &[emf_eof()]);
+    let report = conform(&bytes, Format::Emf, None).expect("lens runs");
+    assert_eq!(requirement_ids(&report), ["emf.header.pixel-format"]);
+    let diagnostic = &report.diagnostics()[0];
+    assert_eq!(diagnostic.code, "pixel_format_bounds");
+    assert_eq!(
+        diagnostic
+            .context
+            .get("cb_pixel_format")
+            .and_then(|v| v.as_u64()),
+        Some(16)
+    );
+    assert_eq!(
+        diagnostic
+            .context
+            .get("off_pixel_format")
+            .and_then(|v| v.as_u64()),
+        Some(92)
+    );
+}
+
+#[test]
+fn emf_conform_flags_record_framing_and_eof() {
+    // A record size that is not a multiple of 4.
+    let raw = emf_record(100, &[0, 0]);
+    let bytes = emf_document(&[], &[raw, emf_eof()]);
+    let report = conform(&bytes, Format::Emf, None).expect("lens runs");
+    assert!(!report.is_valid());
+    assert_eq!(requirement_ids(&report), ["emf.record.alignment"]);
+    let diagnostic = &report.diagnostics()[0];
+    assert_eq!(diagnostic.code, "size_alignment");
+    assert_eq!(
+        diagnostic.context.get("offset").and_then(|v| v.as_u64()),
+        Some(88)
+    );
+    assert_eq!(
+        diagnostic
+            .context
+            .get("record_index")
+            .and_then(|v| v.as_u64()),
+        Some(1)
+    );
+    assert_eq!(
+        diagnostic
+            .context
+            .get("record_type")
+            .and_then(|v| v.as_u64()),
+        Some(100)
+    );
+    assert_eq!(
+        diagnostic.context.get("actual").and_then(|v| v.as_u64()),
+        Some(10)
+    );
+    let Some(Location::Binary(location)) = &diagnostic.location else {
+        panic!("missing binary location: {diagnostic:?}");
+    };
+    assert_eq!(location.byte_offset, Some(88));
+    assert_eq!(location.byte_length, Some(10));
+    assert_eq!(location.record_index, Some(1));
+    assert_eq!(location.record_type.as_deref(), Some("100"));
+    // Tolerant downgrades the alignment finding to a warning.
+    let tolerant = conform(&bytes, Format::Emf, Some("emf-tolerant")).expect("lens runs");
+    assert!(tolerant.is_valid(), "{tolerant:?}");
+    assert_eq!(tolerant.diagnostics()[0].severity, Severity::Warning);
+
+    // Missing EMR_EOF (the header alone).
+    let mut bytes = minimal_emf();
+    bytes.truncate(88);
+    patch_u32(&mut bytes, 48, 88);
+    patch_u32(&mut bytes, 52, 1);
+    let report = conform(&bytes, Format::Emf, None).expect("lens runs");
+    assert!(!report.is_valid());
+    assert_eq!(requirement_ids(&report), ["emf.record.eof"]);
+    let diagnostic = &report.diagnostics()[0];
+    assert_eq!(diagnostic.code, "eof_missing");
+    assert_eq!(
+        diagnostic.context.get("offset").and_then(|v| v.as_u64()),
+        Some(88)
+    );
+    assert_eq!(
+        diagnostic
+            .context
+            .get("record_index")
+            .and_then(|v| v.as_u64()),
+        Some(1)
+    );
+    let tolerant = conform(&bytes, Format::Emf, Some("emf-tolerant")).expect("lens runs");
+    assert!(tolerant.is_valid(), "{tolerant:?}");
+    assert_eq!(tolerant.diagnostics()[0].severity, Severity::Warning);
+    assert!(tolerant.diagnostics()[0].context.contains_key("waiver"));
+
+    // EMR_EOF SizeLast mismatch.
+    let mut bytes = minimal_emf();
+    let last = bytes.len();
+    patch_u32(&mut bytes, last - 4, 16);
+    let report = conform(&bytes, Format::Emf, None).expect("lens runs");
+    assert_eq!(requirement_ids(&report), ["emf.record.eof-size-last"]);
+    let diagnostic = &report.diagnostics()[0];
+    assert_eq!(diagnostic.code, "eof_size_last");
+    assert_eq!(
+        diagnostic.context.get("field").and_then(|v| v.as_str()),
+        Some("size_last")
+    );
+    assert_eq!(
+        diagnostic.context.get("expected").and_then(|v| v.as_u64()),
+        Some(20)
+    );
+    assert_eq!(
+        diagnostic.context.get("actual").and_then(|v| v.as_u64()),
+        Some(16)
+    );
+
+    // Trailing bytes after EMR_EOF.
+    let mut bytes = minimal_emf();
+    bytes.extend_from_slice(b"TRAILING");
+    patch_u32(&mut bytes, 48, 116);
+    let report = conform(&bytes, Format::Emf, None).expect("lens runs");
+    assert!(!report.is_valid());
+    assert_eq!(requirement_ids(&report), ["emf.file.trailing-bytes"]);
+    let diagnostic = &report.diagnostics()[0];
+    assert_eq!(diagnostic.code, "trailing_bytes");
+    assert_eq!(
+        diagnostic
+            .context
+            .get("trailing_bytes")
+            .and_then(|v| v.as_u64()),
+        Some(8)
+    );
+    assert_eq!(
+        diagnostic.context.get("offset").and_then(|v| v.as_u64()),
+        Some(108)
+    );
+    let tolerant = conform(&bytes, Format::Emf, Some("emf-tolerant")).expect("lens runs");
+    assert!(tolerant.is_valid(), "{tolerant:?}");
+    assert_eq!(tolerant.diagnostics()[0].severity, Severity::Warning);
+
+    // A duplicate EMR_HEADER record after the header.
+    let duplicate = emf_record(1, &[]);
+    let bytes = emf_document(&[], &[duplicate, emf_eof()]);
+    let report = conform(&bytes, Format::Emf, None).expect("lens runs");
+    assert!(!report.is_valid());
+    assert_eq!(requirement_ids(&report), ["emf.record.header-first"]);
+    let diagnostic = &report.diagnostics()[0];
+    assert_eq!(diagnostic.code, "header_first");
+    assert_eq!(
+        diagnostic
+            .context
+            .get("record_index")
+            .and_then(|v| v.as_u64()),
+        Some(1)
+    );
+    assert_eq!(
+        diagnostic
+            .context
+            .get("record_type")
+            .and_then(|v| v.as_u64()),
+        Some(1)
+    );
+    assert!(diagnostic.message.contains("duplicate"));
+}
+
+#[test]
+fn emf_conform_flags_parse_recovery_and_framing_diagnostics() {
+    // A supported payload shorter than its fixed part: the parser keeps the
+    // record raw and continues framing.
+    let malformed_rectangle = emf_record(43, &[0, 0, 0, 0]);
+    let bytes = emf_document(&[], &[malformed_rectangle, emf_eof()]);
+    let report = conform(&bytes, Format::Emf, None).expect("lens runs");
+    assert!(!report.is_valid());
+    assert_eq!(requirement_ids(&report), ["emf.parse.recovery"]);
+    let diagnostic = &report.diagnostics()[0];
+    assert_eq!(diagnostic.code, "recovery");
+    assert_eq!(
+        diagnostic.context.get("offset").and_then(|v| v.as_u64()),
+        Some(88)
+    );
+    assert_eq!(
+        diagnostic
+            .context
+            .get("record_index")
+            .and_then(|v| v.as_u64()),
+        Some(1)
+    );
+    assert_eq!(
+        diagnostic
+            .context
+            .get("record_type")
+            .and_then(|v| v.as_u64()),
+        Some(43)
+    );
+    assert_eq!(
+        diagnostic
+            .context
+            .get("diagnostic_kind")
+            .and_then(|v| v.as_str()),
+        Some("invalid_record_payload")
+    );
+    let Some(Location::Binary(location)) = &diagnostic.location else {
+        panic!("missing binary location: {diagnostic:?}");
+    };
+    assert_eq!(location.byte_offset, Some(88));
+    assert_eq!(location.byte_length, Some(12));
+    assert_eq!(location.record_index, Some(1));
+    assert_eq!(location.record_type.as_deref(), Some("43"));
+    let tolerant = conform(&bytes, Format::Emf, Some("emf-tolerant")).expect("lens runs");
+    assert!(tolerant.is_valid(), "{tolerant:?}");
+    assert_eq!(tolerant.diagnostics()[0].severity, Severity::Warning);
+
+    // A record whose nSize runs past the end of the input.
+    let mut bytes = emf_header(88, 96, 1);
+    bytes.extend_from_slice(&43u32.to_le_bytes());
+    bytes.extend_from_slice(&1000u32.to_le_bytes());
+    let report = conform(&bytes, Format::Emf, None).expect("lens runs");
+    assert!(!report.is_valid());
+    assert_eq!(
+        requirement_ids(&report),
+        [
+            "emf.record.size",
+            "emf.record.eof",
+            "emf.file.unframed-bytes"
+        ]
+    );
+    let diagnostic = &report.diagnostics()[0];
+    assert_eq!(diagnostic.code, "record_size");
+    assert_eq!(
+        diagnostic
+            .context
+            .get("record_type")
+            .and_then(|v| v.as_u64()),
+        Some(43)
+    );
+    assert_eq!(
+        diagnostic.context.get("actual").and_then(|v| v.as_u64()),
+        Some(1000)
+    );
+    assert_eq!(
+        diagnostic.context.get("expected").and_then(|v| v.as_str()),
+        Some("<= 8")
+    );
+    let unframed = report.diagnostics().last().expect("unframed finding");
+    assert_eq!(unframed.code, "unframed_bytes");
+    assert_eq!(
+        unframed
+            .context
+            .get("unframed_bytes")
+            .and_then(|v| v.as_u64()),
+        Some(8)
+    );
+    assert_eq!(
+        unframed.context.get("offset").and_then(|v| v.as_u64()),
+        Some(88)
+    );
+
+    // A record nSize below the 8-byte record head.
+    let mut bytes = emf_header(88, 96, 1);
+    bytes.extend_from_slice(&43u32.to_le_bytes());
+    bytes.extend_from_slice(&4u32.to_le_bytes());
+    let report = conform(&bytes, Format::Emf, None).expect("lens runs");
+    assert_eq!(
+        requirement_ids(&report),
+        [
+            "emf.record.size",
+            "emf.record.eof",
+            "emf.file.unframed-bytes"
+        ]
+    );
+    assert_eq!(
+        report.diagnostics()[0]
+            .context
+            .get("actual")
+            .and_then(|v| v.as_u64()),
+        Some(4)
+    );
+
+    // A truncated record head (four bytes after the header).
+    let mut bytes = emf_header(88, 92, 1);
+    bytes.extend_from_slice(&14u32.to_le_bytes());
+    let report = conform(&bytes, Format::Emf, None).expect("lens runs");
+    assert_eq!(
+        requirement_ids(&report),
+        [
+            "emf.record.size",
+            "emf.record.eof",
+            "emf.file.unframed-bytes"
+        ]
+    );
+    let diagnostic = &report.diagnostics()[0];
+    assert_eq!(
+        diagnostic.context.get("expected").and_then(|v| v.as_u64()),
+        Some(8)
+    );
+    assert_eq!(
+        diagnostic.context.get("actual").and_then(|v| v.as_u64()),
+        Some(4)
+    );
+    let tolerant = conform(&bytes, Format::Emf, Some("emf-tolerant")).expect("lens runs");
+    assert!(tolerant.is_valid(), "{tolerant:?}");
+    assert!(tolerant
+        .diagnostics()
+        .iter()
+        .all(|diagnostic| diagnostic.severity == Severity::Warning));
+}
+
+#[test]
+fn emf_conform_is_deterministic() {
+    let mut bytes = emf_header(88, 999, 99);
+    bytes.extend_from_slice(&emf_record(100, &[0, 0]));
+    bytes.extend_from_slice(&emf_eof());
+    bytes.extend_from_slice(b"tail");
+    let first = conform(&bytes, Format::Emf, None).expect("lens runs");
+    let second = conform(&bytes, Format::Emf, None).expect("lens runs");
+    assert!(!first.is_valid());
+    assert_eq!(first, second);
+    assert_eq!(first.to_json(), second.to_json());
+    assert_eq!(
+        requirement_ids(&first),
+        [
+            "emf.header.bytes",
+            "emf.header.records-count",
+            "emf.record.alignment",
+            "emf.file.trailing-bytes"
+        ]
+    );
+    assert_eq!(
+        Report::from_json(&first.to_json()).expect("report round-trips"),
+        first
+    );
+}
+
+#[test]
+fn emf_conform_accepts_real_corpus_metafiles() {
+    let examples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/examples");
+    for file in ["emfsvg/img.emf", "emf2eps/img.emf", "emf2ps/img.emf"] {
+        let bytes = std::fs::read(examples.join(file)).expect("corpus fixture");
+        let strict = conform(&bytes, Format::Emf, None).expect("lens runs");
+        // These corpus metafiles write the metafile length in EMR_EOF
+        // SizeLast (the producer drift the Ruby lens tolerates).
+        assert!(!strict.is_valid(), "{file}: {strict:?}");
+        assert_eq!(
+            requirement_ids(&strict),
+            ["emf.record.eof-size-last"],
+            "{file}"
+        );
+        let tolerant = conform(&bytes, Format::Emf, Some("emf-tolerant")).expect("lens runs");
+        assert!(tolerant.is_valid(), "{file}: {tolerant:?}");
+        assert_eq!(
+            requirement_ids(&tolerant),
+            ["emf.record.eof-size-last"],
+            "{file}"
+        );
+        assert_eq!(
+            tolerant.diagnostics()[0].severity,
+            Severity::Warning,
+            "{file}"
+        );
+    }
+    for file in ["eps2emf/ref.emf", "ps2emf/ref.emf"] {
+        let bytes = std::fs::read(examples.join(file)).expect("corpus fixture");
+        let strict = conform(&bytes, Format::Emf, Some("emf-strict")).expect("lens runs");
+        assert!(!strict.is_valid(), "{file}: {strict:?}");
+        assert_eq!(requirement_ids(&strict), ["emf.header.bytes"], "{file}");
+        let tolerant = conform(&bytes, Format::Emf, Some("emf-tolerant")).expect("lens runs");
+        assert!(tolerant.is_valid(), "{file}: {tolerant:?}");
+        assert_eq!(requirement_ids(&tolerant), ["emf.header.bytes"], "{file}");
+        assert_eq!(
+            tolerant.diagnostics()[0].severity,
+            Severity::Warning,
+            "{file}"
+        );
+    }
+    let bytes = std::fs::read(examples.join("svg2emf/ref.emf")).expect("corpus fixture");
+    let strict = conform(&bytes, Format::Emf, Some("emf-strict")).expect("lens runs");
+    assert!(!strict.is_valid());
+    assert_eq!(
+        requirement_ids(&strict),
+        ["emf.header.bytes", "emf.header.device"]
+    );
+    let tolerant = conform(&bytes, Format::Emf, Some("emf-tolerant")).expect("lens runs");
+    assert!(tolerant.is_valid(), "{tolerant:?}");
+    assert_eq!(
+        requirement_ids(&tolerant),
+        ["emf.header.bytes", "emf.header.device"]
+    );
+}
+
+#[test]
+fn emf_conform_accepts_the_hub_writer_output_under_the_tolerant_profile() {
+    for svg in [
+        CLEAN_SVG,
+        // The same SVG the claricle-wasm smoke test converts to EMF.
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\">\
+<rect x=\"1\" y=\"1\" width=\"4\" height=\"4\" fill=\"#ff0000\"/></svg>",
+    ] {
+        let (bytes, _) = claricle::convert(svg.as_bytes(), Format::Svg, Format::Emf)
+            .expect("svg -> emf converts");
+        let strict = conform(&bytes, Format::Emf, Some("emf-strict")).expect("lens runs");
+        assert!(!strict.is_valid(), "{strict:?}");
+        assert_eq!(requirement_ids(&strict), ["emf.header.bytes"]);
+        let tolerant = conform(&bytes, Format::Emf, Some("emf-tolerant")).expect("lens runs");
+        assert!(tolerant.is_valid(), "{tolerant:?}");
+        assert_eq!(tolerant.diagnostics()[0].severity, Severity::Warning);
+        // Patching the producer's zero Bytes placeholder makes it strict-valid.
+        let mut patched = bytes.clone();
+        let length = patched.len() as u32;
+        patch_u32(&mut patched, 48, length);
+        let strict = conform(&patched, Format::Emf, Some("emf-strict")).expect("lens runs");
+        assert!(strict.is_valid(), "{strict:?}");
+        assert!(strict.diagnostics().is_empty(), "{strict:?}");
+    }
+}
+
 // ---- composition errors ------------------------------------------------
 
 #[test]
 fn formats_without_a_rust_lens_answer_no_conform_lens() {
     for format in [
-        Format::Emf,
         Format::Wmf,
         Format::Dib,
         Format::Jpeg,
@@ -1506,6 +2354,7 @@ fn formats_without_a_rust_lens_answer_no_conform_lens() {
     assert!(Format::Ps.has_conform_lens());
     assert!(Format::Svg.has_conform_lens());
     assert!(Format::Png.has_conform_lens());
+    assert!(Format::Emf.has_conform_lens());
 }
 
 #[test]

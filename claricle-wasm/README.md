@@ -125,14 +125,16 @@ The `web` output is plain ES modules (`claricle_wasm.js` + `claricle_wasm_bg.was
   * `svg`: the SVG 2 secure-static profile `svg_2_secure_static` (alias
     `svg-secure-static`; default `svg_2_secure_static`);
   * `png`: the PNG 1.2 datastream profile `png` (aliases `png-1.2` and
-    `png1`; default `png`; report profile id `png-1.2`).
+    `png1`; default `png`; report profile id `png-1.2`);
+  * `emf`: profiles `emf` (default, structural), `emf-strict` and
+    `emf-tolerant` (report profile id equal to the resolved profile name).
   The report object carries `schema_version` (`1`), `producer`, `profile`
   (`{ id, citations }`), `valid` (boolean), `summary` (`{ errors, warnings,
   infos }`), `diagnostics` (each with `severity`, `kind` (the finding code,
     e.g. `PDFA4-001`), `requirement_id`, `message`, and optional `location`,
     `disposition`, `citations`, `remediation`, `context`), and optional
     `conversion`/`coverage`. Omitting `profile` runs the lens's default
-    profile. A format with no Rust lens (EMF, WMF, DIB, JPEG, WEBP, TIFF,
+    profile. A format with no Rust lens (WMF, DIB, JPEG, WEBP, TIFF,
     GIF, BMP, AVIF, JXL, HEIC, QR) throws `NoConformLens`; an undefined profile throws `UnknownProfile`; unparseable
     bytes throw `DecodeError`. For PostScript, grammar failures are findings in
     the returned report (`kind: "grammar"`, requirement
@@ -145,7 +147,12 @@ The `web` output is plain ES modules (`claricle_wasm.js` + `claricle_wasm_bg.was
     non-PNG signature is a finding in the returned report
     (`all.signature.unknown`; `png.signature.unsupported` for an MNG/JNG
     datastream) rather than a thrown `DecodeError`; a non-`png` profile throws
-    `UnknownProfile`.
+    `UnknownProfile`. For EMF, the hub's metafile lens parses through
+    `eikogram-emf` and checks the MS-EMF structural rules; a parse failure
+    (non-EMF input, a bad first record type, a header size below 88 bytes
+    or a truncated header) is a finding (`emf.header.signature`,
+    `emf.record.header-first`, `emf.header.size`) rather than a thrown
+    `DecodeError`, and a non-`emf` profile throws `UnknownProfile`.
 * `repair(bytes, format)` — deterministically repairs SVG bytes through the
   hub (`format` must be `svg`) and returns `{ bytes: Uint8Array, fixes:
   [{ code, message, details }], changed: boolean }`. Fix codes match the
@@ -240,7 +247,7 @@ model and projection (`eikogram-svg`, `eikogram-emf` EMF and WMF,
 `eikopixel-dib`, `eikopixel-jpeg`, `eikopixel-webp`, `eikopixel-tiff`,
 `eikopixel-gif`, `eikopixel-bmp`, `eikopixel-avif`, `eikopixel-jxl`,
 `eikopixel-heic`, `eikomatrix-qr`), the rasterization and
-tracing lanes, and the PDF/CGM/PostScript/SVG/PNG conformance lenses. There is no per-format tree
+tracing lanes, and the PDF/CGM/PostScript/SVG/PNG/EMF conformance lenses. There is no per-format tree
 shaking: `claricle_wasm_bg.wasm` is the full hub.
 
 Measured on the 0.1.0 release `wasm32-unknown-unknown` build (before the WMF
@@ -277,7 +284,7 @@ fetches it asynchronously in `init()`.
   wasm-bindgen -> optional wasm-opt -> copy `package.json`/`README.md`/`LICENSE`).
 * `js/smoke.mjs` — the Node smoke test of the built package: formats,
   supports, the raster and tracing lanes, PNG <-> DIB, SVG -> EMF, PDF/PS/EPS,
-  WMF and CGM sources, the QR lane, conformance (PDF/CGM/PostScript/SVG/PNG), loss reports, the error
+  WMF and CGM sources, the QR lane, conformance (PDF/CGM/PostScript/SVG/PNG/EMF), loss reports, the error
   mapping and every pair of the 17x17 conversion matrix.
 
 The crate is `crate-type = ["cdylib", "rlib"]` so the same source builds for
@@ -286,7 +293,7 @@ The crate is `crate-type = ["cdylib", "rlib"]` so the same source builds for
 ## Build and test
 
 ```sh
-# Native unit tests (the hub surface, loss shape, errors, PDF/PostScript/SVG/PNG conform).
+# Native unit tests (the hub surface, loss shape, errors, PDF/PostScript/SVG/PNG/EMF conform).
 cargo test -p claricle-wasm --locked
 
 # Build the npm package (Node.js target) into claricle-wasm/pkg/ (gitignored).

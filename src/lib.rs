@@ -26,8 +26,8 @@
 //! profile, and runs the format's Rust conformance lens
 //! (`eikogram_pdf::conform`, `eikogram_cgm::conform`,
 //! `eikogram_ps::conform`, `eikogram_svg::conform`, and the hub's own
-//! [`png_conform`] module) returning a diagnostics-v1
-//! [`lens_core::Report`]. A format with no Rust lens answers
+//! [`png_conform`] and [`emf_conform`] modules) returning a
+//! diagnostics-v1 [`lens_core::Report`]. A format with no Rust lens answers
 //! [`Error::NoConformLens`], never a fake pass.
 //!
 //! [`repair`] takes the bytes and the source [`Format`] and applies the
@@ -214,6 +214,7 @@ pub use eikogram_svg::{Document as SvgDocument, Error as SvgError, Profile as Sv
 mod repair;
 pub use repair::{repair, RepairFix, RepairOutcome, REPAIR_MAX_BYTES, SVG_NAMESPACE};
 
+pub mod emf_conform;
 pub mod png_conform;
 
 /// A supported vector/raster/matrix format on the hub's boundary.
@@ -348,7 +349,7 @@ impl Format {
     pub fn has_conform_lens(self) -> bool {
         matches!(
             self,
-            Format::Pdf | Format::Cgm | Format::Ps | Format::Svg | Format::Png
+            Format::Pdf | Format::Cgm | Format::Ps | Format::Svg | Format::Png | Format::Emf
         )
     }
 }
@@ -518,7 +519,9 @@ pub fn supports(from: Format, to: Format) -> bool {
 /// `svg-secure-static`; default `svg_2_secure_static`), and the hub's own
 /// [`png_conform`] lens (profile `png`, aliases `png-1.2` and `png1`;
 /// default `png`; report profile id `png-1.2`; report producer
-/// `claricle`).
+/// `claricle`) and [`emf_conform`] lens (profiles `emf` (default,
+/// structural), `emf-strict` and `emf-tolerant`; report profile id equal
+/// to the resolved profile name; report producer `claricle`).
 ///
 /// # Errors
 ///
@@ -528,9 +531,12 @@ pub fn supports(from: Format, to: Format) -> bool {
 /// cannot be parsed as `from` (for PostScript, a malformed binary EPS
 /// wrapper; grammar failures are findings in the returned report; for SVG,
 /// malformed XML, invalid UTF-8, a NUL byte or a non-`svg` root element).
-/// PNG never answers [`Error::Decode`]: a non-PNG signature is a finding
-/// in the returned report (`all.signature.unknown`, or
-/// `png.signature.unsupported` for an MNG/JNG datastream).
+/// PNG and EMF never answer [`Error::Decode`]: a non-PNG signature is a
+/// finding in the returned report (`all.signature.unknown`, or
+/// `png.signature.unsupported` for an MNG/JNG datastream), and an EMF
+/// parse failure is a finding (`emf.header.signature`,
+/// `emf.record.header-first`, `emf.header.size`, `emf.record.count-limit`
+/// or `emf.lens.limit`).
 pub fn conform(
     bytes: &[u8],
     from: Format,
@@ -585,8 +591,13 @@ pub fn conform(
                 profile: name,
             },
         }),
-        Format::Emf
-        | Format::Wmf
+        Format::Emf => emf_conform::validate(bytes, profile).map_err(|error| match error {
+            emf_conform::Error::UnknownProfile { name } => Error::UnknownProfile {
+                format: from,
+                profile: name,
+            },
+        }),
+        Format::Wmf
         | Format::Dib
         | Format::Jpeg
         | Format::Webp
@@ -632,8 +643,8 @@ fn conform_profiles(format: Format) -> Vec<&'static str> {
         Format::Ps => POSTSCRIPT_PROFILES.to_vec(),
         Format::Svg => eikogram_svg::conform::known_profiles(),
         Format::Png => png_conform::known_profiles(),
-        Format::Emf
-        | Format::Wmf
+        Format::Emf => emf_conform::known_profiles(),
+        Format::Wmf
         | Format::Dib
         | Format::Jpeg
         | Format::Webp
@@ -1717,6 +1728,29 @@ mod tests {
         );
         assert!(
             message.contains("known profiles: png, png-1.2, png1"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn emf_lens_profiles_are_emf_strict_and_tolerant() {
+        assert_eq!(
+            conform_profiles(Format::Emf),
+            ["emf", "emf-strict", "emf-tolerant"]
+        );
+        assert!(Format::Emf.has_conform_lens());
+        assert_eq!(emf_conform::PROFILE_ID, "emf");
+        let error = Error::UnknownProfile {
+            format: Format::Emf,
+            profile: "emf-loose".to_string(),
+        };
+        let message = error.to_string();
+        assert!(
+            message.contains("unknown profile `emf-loose` for emf"),
+            "{message}"
+        );
+        assert!(
+            message.contains("known profiles: emf, emf-strict, emf-tolerant"),
             "{message}"
         );
     }
