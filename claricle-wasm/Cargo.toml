@@ -31,4 +31,4 @@ getrandom = { version = "0.3", features = ["wasm_js"] }
 [dev-dependencies]
 # The conform tests mint a small PDF with the eikogram-pdf writer (the same
 # fixture style as claricle's tests/conform.rs).
-eikogram-pdf = "0.1.2"
+eikogram-pdf = "0.1.3"

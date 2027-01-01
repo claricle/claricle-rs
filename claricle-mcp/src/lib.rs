@@ -11,13 +11,16 @@
 //! |------|-----------|--------|
 //! | `claricle_formats` | none | `{ formats, conversion_matrix }` |
 //! | `claricle_supports` | `{ from, to }` | `{ supported }` |
-//! | `claricle_convert` | `{ bytes_base64, from, to }` | `{ bytes_base64, loss: { faithful, entries: [{ code, detail }] } }` |
+//! | `claricle_convert` | `{ bytes_base64, from, to, page?, options? }` | `{ bytes_base64, loss: { faithful, entries: [{ code, detail }] } }` |
 //! | `claricle_conform` | `{ bytes_base64, format, profile? }` | diagnostics-v1 report JSON |
 //!
 //! Format names (`svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`, `dib`,
-//! `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`, `heic`, `psd`, `qr`)
-//! are matched case-insensitively; `wmf` is source-only. File bytes travel as
-//! standard base64 ([`base64`]).
+//! `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`, `heic`, `psd`, `pnm`,
+//! `tga`, `qoi`, `dds`, `qr`) are matched case-insensitively; `wmf` has both
+//! playback and a writer. `claricle_convert` accepts an optional zero-based
+//! `page` (multi-page PDF selection) and an optional `options` object
+//! (`claricle::ConvertOptions`: `resize`, `color`, `tracing`, `background`).
+//! File bytes travel as standard base64 ([`base64`]).
 //!
 //! ## Protocol surface
 //!

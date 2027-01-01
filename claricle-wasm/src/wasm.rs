@@ -65,7 +65,10 @@ fn convert_output_to_js(output: ConvertOutput) -> Result<JsValue, JsValue> {
 /// detail }] } }`. Throws a JS `Error` on failure (`err.kind`: `unsupported`,
 /// `decode`, `projection`, `serialize`, `invalid_format`; `err.name` is the
 /// matching class, e.g. `UnsupportedConversion`, `DecodeError`,
-/// `ProjectionError`).
+/// `ProjectionError`). `convertWithOptions(bytes, from, to, options)` and
+/// `convertPageWithOptions(bytes, from, to, page, options)` add the
+/// optional `ConvertOptions` object (resize, colour management, tracing
+/// preset/mode, rasterization background).
 #[wasm_bindgen]
 pub fn convert(bytes: &[u8], from: &str, to: &str) -> Result<JsValue, JsValue> {
     api::convert(bytes, from, to)
@@ -97,6 +100,83 @@ pub fn convert_page(bytes: &[u8], from: &str, to: &str, page: usize) -> Result<J
         .and_then(convert_output_to_js)
 }
 
+/// Parses the optional JS `options` argument (a plain object or
+/// `undefined`/`null`) into the hub's `ConvertOptions`.
+fn parse_options(options: JsValue) -> Result<claricle::ConvertOptions, WasmError> {
+    if options.is_undefined() || options.is_null() {
+        return Ok(claricle::ConvertOptions::default());
+    }
+    let json = js_sys::JSON::stringify(&options).map_err(|error| {
+        WasmError::Hub(claricle::Error::InvalidOption {
+            detail: format!("options could not be serialized: {error:?}"),
+        })
+    })?;
+    let text = json.as_string().unwrap_or_default();
+    serde_json::from_str::<claricle::ConvertOptions>(&text).map_err(|error| {
+        WasmError::Hub(claricle::Error::InvalidOption {
+            detail: format!("invalid options object: {error}"),
+        })
+    })
+}
+
+/// Converts `bytes` from format `from` to format `to` with an optional
+/// options object (the hub's `ConvertOptions`).
+///
+/// `options` is a plain JS object (or `undefined`/`null` for the default
+/// conversion, which equals `convert`):
+/// `{ resize?: { width?, height?, scale?, method? }, color?: { intent?,
+/// black_point_compensation?, target? }, tracing?: { preset?, mode?, ... },
+/// background?: [r, g, b, a] }`. Returns the same `{ bytes, loss }` shape
+/// as `convert`. An invalid option value throws a JS `Error` with
+/// `err.kind = "invalid_option"`, `err.name = "ArgumentError"` and the
+/// `err.detail` message.
+///
+/// # Errors
+///
+/// Throws a JS `Error` for an unknown format name or option, an unsupported
+/// pair, a decode failure, a projection failure or a serializer failure.
+#[wasm_bindgen(js_name = convertWithOptions)]
+pub fn convert_with_options(
+    bytes: &[u8],
+    from: &str,
+    to: &str,
+    options: JsValue,
+) -> Result<JsValue, JsValue> {
+    let options = parse_options(options).map_err(error_to_js)?;
+    api::convert_with_options(bytes, from, to, &options)
+        .map_err(error_to_js)
+        .and_then(convert_output_to_js)
+}
+
+/// Converts the selected page (`page` is a zero-based page index) of a
+/// multi-page source with an optional options object (the hub's
+/// `ConvertOptions`), the option-carrying form of `convertPage`.
+///
+/// Returns the same `{ bytes, loss }` shape; `page = 0` equals
+/// `convertWithOptions`. Page selection errors keep their mapping
+/// (`page-out-of-range`, `page-selection-unsupported`); an invalid option
+/// value throws `err.kind = "invalid_option"` with `err.name =
+/// "ArgumentError"`.
+///
+/// # Errors
+///
+/// Throws a JS `Error` for an unknown format name or option, an unsupported
+/// pair, a decode failure, a projection failure (including page selection
+/// errors) or a serializer failure.
+#[wasm_bindgen(js_name = convertPageWithOptions)]
+pub fn convert_page_with_options(
+    bytes: &[u8],
+    from: &str,
+    to: &str,
+    page: usize,
+    options: JsValue,
+) -> Result<JsValue, JsValue> {
+    let options = parse_options(options).map_err(error_to_js)?;
+    api::convert_page_with_options(bytes, from, to, page, &options)
+        .map_err(error_to_js)
+        .and_then(convert_output_to_js)
+}
+
 /// Whether the hub converts format `from` to format `to`.
 ///
 /// Throws a JS `Error` when either format name is unknown (`err.kind` =
@@ -112,7 +192,8 @@ pub fn supports(from: &str, to: &str) -> Result<bool, JsValue> {
 
 /// The hub's format names in canonical order:
 /// `["svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp",
-/// "tiff", "gif", "bmp", "avif", "jxl", "heic", "psd", "qr"]`.
+/// "tiff", "gif", "bmp", "avif", "jxl", "heic", "psd", "pnm", "tga", "qoi",
+/// "dds", "qr"]`.
 #[wasm_bindgen]
 pub fn formats() -> Vec<String> {
     api::formats().into_iter().map(str::to_string).collect()

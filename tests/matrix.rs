@@ -1,11 +1,11 @@
 //! The conversion coverage gate (claricle/claricle#193).
 //!
 //! `tests/fixtures/conversion-matrix.tsv` is the deterministic conversion
-//! ledger: one row for every ordered [`Format`] pair (all 324, including the
-//! same-format `unsupported` rows and the source-only WMF target rows)
-//! recording the lane and projection the pair composes through, the canonical
-//! source fixture its evidence uses, and the measured outcome (`faithful`,
-//! `lossy`, or `refused`) with the loss codes the hub records.
+//! ledger: one row for every ordered [`Format`] pair (all 484, including the
+//! 22 same-format `unsupported` rows) recording the lane and projection the
+//! pair composes through, the canonical source fixture its evidence uses, and
+//! the measured outcome (`faithful`, `lossy`, or `refused`) with the loss
+//! codes the hub records.
 //!
 //! The gate fails when the hub's `supports` matrix and the ledger diverge
 //! in either direction, when a supported pair's real conversion disagrees
@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 use claricle::{convert, supports, Error, Format, LossReport};
 use eikomatrix_qr::{encode, PngOptions};
 
-const FORMATS: [Format; 18] = [
+const FORMATS: [Format; 22] = [
     Format::Svg,
     Format::Emf,
     Format::Cgm,
@@ -37,6 +37,10 @@ const FORMATS: [Format; 18] = [
     Format::Jxl,
     Format::Heic,
     Format::Psd,
+    Format::Pnm,
+    Format::Tga,
+    Format::Qoi,
+    Format::Dds,
     Format::Qr,
 ];
 
@@ -266,6 +270,37 @@ fn rect_psd_fixture() -> Vec<u8> {
         .expect("rectangle PSD serializes")
 }
 
+/// The red-rectangle raster encoded as Netpbm through `eikopixel-pnm`
+/// (default binary flavor: PAM P7 for the RGBA surface).
+fn rect_pnm_fixture() -> Vec<u8> {
+    eikopixel_pnm::encode(&rect_surface(), &eikopixel_pnm::EncodeOptions::default())
+        .expect("rectangle PNM encodes")
+        .0
+}
+
+/// The red-rectangle raster encoded as TGA through `eikopixel-tga` (default
+/// run-length encoding).
+fn rect_tga_fixture() -> Vec<u8> {
+    eikopixel_tga::encode(&rect_surface(), &eikopixel_tga::EncodeOptions::default())
+        .expect("rectangle TGA encodes")
+        .0
+}
+
+/// The red-rectangle raster encoded as QOI through `eikopixel-qoi`.
+fn rect_qoi_fixture() -> Vec<u8> {
+    eikopixel_qoi::encode(&rect_surface(), &eikopixel_qoi::EncodeOptions::default())
+        .expect("rectangle QOI encodes")
+        .0
+}
+
+/// The red-rectangle raster encoded as an uncompressed DDS through
+/// `eikopixel-dds`.
+fn rect_dds_fixture() -> Vec<u8> {
+    eikopixel_dds::encode(&rect_surface(), &eikopixel_dds::EncodeOptions::default())
+        .expect("rectangle DDS encodes")
+        .0
+}
+
 /// The canonical QR symbol bytes for "HELLO WORLD".
 fn qr_fixture() -> Vec<u8> {
     let matrix = encode("HELLO WORLD").expect("QR fixture encodes");
@@ -294,6 +329,10 @@ fn canonical_fixture_name(format: Format) -> &'static str {
         Format::Jxl => "rect-jxl",
         Format::Heic => "rect-heic",
         Format::Psd => "rect-psd",
+        Format::Pnm => "rect-pnm",
+        Format::Tga => "rect-tga",
+        Format::Qoi => "rect-qoi",
+        Format::Dds => "rect-dds",
         Format::Qr => "hello-world-qr",
     }
 }
@@ -317,6 +356,10 @@ fn canonical_fixture(format: Format) -> Vec<u8> {
         Format::Jxl => rect_jxl_fixture(),
         Format::Heic => rect_heic_fixture(),
         Format::Psd => rect_psd_fixture(),
+        Format::Pnm => rect_pnm_fixture(),
+        Format::Tga => rect_tga_fixture(),
+        Format::Qoi => rect_qoi_fixture(),
+        Format::Dds => rect_dds_fixture(),
         Format::Qr => qr_fixture(),
     }
 }
@@ -445,10 +488,9 @@ fn assert_format_classification() {
             format.is_matrix(),
             "{format}: matrix projection agrees with the matrix kind"
         );
-        assert_eq!(
+        assert!(
             format.has_writer(),
-            format != Format::Wmf,
-            "{format}: WMF is the source-only format (no writer)"
+            "{format}: every hub format has a writer"
         );
     }
 }
@@ -550,9 +592,10 @@ fn measure_result(
 fn generate_ledger() -> String {
     let mut out = String::new();
     out.push_str("# claricle conversion-matrix ledger (schema v1)\n");
-    out.push_str("# One tab-separated row per ordered format pair (324 rows).\n");
+    out.push_str("# One tab-separated row per ordered format pair (484 rows).\n");
     out.push_str("#   from, to       format names (svg, emf, cgm, pdf, ps, wmf, png, dib,\n");
-    out.push_str("#                  jpeg, webp, tiff, gif, bmp, avif, jxl, heic, psd, qr)\n");
+    out.push_str("#                  jpeg, webp, tiff, gif, bmp, avif, jxl, heic, psd,\n");
+    out.push_str("#                  pnm, tga, qoi, dds, qr)\n");
     out.push_str("#   status         supported | unsupported\n");
     out.push_str("#   lane           vector | raster | matrix (- when unsupported)\n");
     out.push_str("#   projection     drawing->drawing | drawing->surface | surface->drawing |\n");
@@ -585,6 +628,14 @@ fn generate_ledger() -> String {
     out.push_str("#   rect-heic       8x6 HEIC encoded from the red-rectangle surface\n");
     out.push_str(
         "#   rect-psd        8x6 PSD encoded from the red-rectangle surface (Composite layer + merged composite)\n",
+    );
+    out.push_str(
+        "#   rect-pnm        8x6 Netpbm (PAM P7) encoded from the red-rectangle surface\n",
+    );
+    out.push_str("#   rect-tga        8x6 RLE TGA encoded from the red-rectangle surface\n");
+    out.push_str("#   rect-qoi        8x6 QOI encoded from the red-rectangle surface\n");
+    out.push_str(
+        "#   rect-dds        8x6 uncompressed DDS encoded from the red-rectangle surface\n",
     );
     out.push_str("#   hello-world-qr  canonical QR bytes for \"HELLO WORLD\"\n");
     out.push_str(LEDGER_HEADER);

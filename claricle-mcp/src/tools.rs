@@ -3,6 +3,7 @@
 //!
 //! Every tool is a thin, typed wrapper around the hub crate's public API
 //! ([`claricle::supports`], [`claricle::convert`], [`claricle::convert_page`],
+//! [`claricle::convert_page_with_options`] and its [`claricle::ConvertOptions`],
 //! [`claricle::conform`] and [`claricle::Format`]). The tools never touch the
 //! transport: [`call_tool`]
 //! takes the JSON `arguments` object of a `tools/call` request and returns
@@ -15,7 +16,7 @@ use serde_json::{json, Map, Value};
 
 /// The hub's formats in canonical order (the order [`claricle_formats`]
 /// answers in).
-pub const FORMATS: [Format; 18] = [
+pub const FORMATS: [Format; 22] = [
     Format::Svg,
     Format::Emf,
     Format::Cgm,
@@ -33,12 +34,16 @@ pub const FORMATS: [Format; 18] = [
     Format::Jxl,
     Format::Heic,
     Format::Psd,
+    Format::Pnm,
+    Format::Tga,
+    Format::Qoi,
+    Format::Dds,
     Format::Qr,
 ];
 
 /// The hub's format names in canonical order: `["svg", "emf", "cgm", "pdf",
 /// "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "avif",
-/// "jxl", "heic", "psd", "qr"]`.
+/// "jxl", "heic", "psd", "pnm", "tga", "qoi", "dds", "qr"]`.
 #[must_use]
 pub fn format_names() -> Vec<&'static str> {
     FORMATS.iter().map(|format| format.name()).collect()
@@ -46,8 +51,8 @@ pub fn format_names() -> Vec<&'static str> {
 
 /// Resolves a format name (`svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`,
 /// `dib`, `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`, `heic`, `psd`,
-/// `qr`) to its hub [`Format`]. Matching ignores surrounding whitespace and
-/// case.
+/// `pnm`, `tga`, `qoi`, `dds`, `qr`) to its hub [`Format`]. Matching ignores
+/// surrounding whitespace and case.
 ///
 /// # Errors
 ///
@@ -119,7 +124,7 @@ pub fn definitions() -> Vec<Tool> {
             name: "claricle_formats",
             description:
                 "List the claricle hub's formats (svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, \
-                          webp, tiff, gif, bmp, avif, jxl, heic, psd, qr) \
+                          webp, tiff, gif, bmp, avif, jxl, heic, psd, pnm, tga, qoi, dds, qr) \
                           and the supported conversion matrix: for each source format, which \
                           target formats the hub converts it to.",
             input_schema: json!({
@@ -137,11 +142,11 @@ pub fn definitions() -> Vec<Tool> {
                 "properties": {
                     "from": {
                         "type": "string",
-                        "description": "Source format name: svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, webp, tiff, gif, bmp, avif, jxl, heic, psd or qr (case-insensitive)."
+                        "description": "Source format name: svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, webp, tiff, gif, bmp, avif, jxl, heic, psd, pnm, tga, qoi, dds or qr (case-insensitive)."
                     },
                     "to": {
                         "type": "string",
-                        "description": "Target format name: svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, webp, tiff, gif, bmp, avif, jxl, heic, psd or qr (case-insensitive)."
+                        "description": "Target format name: svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, webp, tiff, gif, bmp, avif, jxl, heic, psd, pnm, tga, qoi, dds or qr (case-insensitive)."
                     }
                 },
                 "required": ["from", "to"],
@@ -156,7 +161,13 @@ pub fn definitions() -> Vec<Tool> {
                           (faithful, or loud with loss entries). An optional zero-based `page` \
                           selects a page from a multi-page PDF source (default 0, the same \
                           conversion as omitting `page`); page selection on a non-PDF source or \
-                          a page past the PDF's last page answers a projection error.",
+                          a page past the PDF's last page answers a projection error. An \
+                          optional `options` object (ConvertOptions) requests additive \
+                          processing: pixel-surface `resize` (eikopixel::resample), `color` \
+                          management (eikopixel-cms), raster -> vector `tracing` options \
+                          (eikogram::TracingOptions), and a rasterization `background` colour \
+                          for vector -> raster conversions. Omitting `options` (or passing {}) \
+                          is the default conversion.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -166,16 +177,93 @@ pub fn definitions() -> Vec<Tool> {
                     },
                     "from": {
                         "type": "string",
-                        "description": "Source format name: svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, webp, tiff, gif, bmp, avif, jxl, heic, psd or qr (case-insensitive)."
+                        "description": "Source format name: svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, webp, tiff, gif, bmp, avif, jxl, heic, psd, pnm, tga, qoi, dds or qr (case-insensitive)."
                     },
                     "to": {
                         "type": "string",
-                        "description": "Target format name: svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, webp, tiff, gif, bmp, avif, jxl, heic, psd or qr (case-insensitive)."
+                        "description": "Target format name: svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, webp, tiff, gif, bmp, avif, jxl, heic, psd, pnm, tga, qoi, dds or qr (case-insensitive)."
                     },
                     "page": {
                         "type": "integer",
                         "minimum": 0,
                         "description": "Optional zero-based page index for a multi-page PDF source (default 0). Page 0 converts exactly as omitting page; a non-zero page on a non-PDF source or an index past the PDF's last page answers a projection error (loss code page-selection-unsupported or page-out-of-range)."
+                    },
+                    "options": {
+                        "type": "object",
+                        "description": "Optional additive ConvertOptions. Omitting options (or {}) is the default conversion. resize/color apply to the pixel surface of raster lanes, tracing to the raster -> vector lane, background to vector -> raster rasterization; options for a stage a pair does not pass through are validated then ignored.",
+                        "properties": {
+                            "resize": {
+                                "type": "object",
+                                "description": "Resize the pixel surface with eikopixel::resample before the target projection. Give scale or width/height (not both); width or height alone preserves the aspect ratio.",
+                                "properties": {
+                                    "width": {"type": "integer", "minimum": 1},
+                                    "height": {"type": "integer", "minimum": 1},
+                                    "scale": {"type": "number", "exclusiveMinimum": 0},
+                                    "method": {
+                                        "type": "string",
+                                        "enum": ["nearest", "bilinear", "bicubic", "bicubic-smoother", "bicubic-sharper", "bicubic-automatic", "lanczos3", "preserve-details"],
+                                        "default": "bicubic"
+                                    }
+                                },
+                                "additionalProperties": false
+                            },
+                            "color": {
+                                "type": "object",
+                                "description": "Colour-manage the pixel surface with eikopixel-cms (SurfaceCmsExt) before the target projection.",
+                                "properties": {
+                                    "intent": {
+                                        "type": "string",
+                                        "enum": ["perceptual", "relative", "saturation", "absolute"],
+                                        "default": "relative"
+                                    },
+                                    "black_point_compensation": {"type": "boolean", "default": false},
+                                    "target": {
+                                        "type": "string",
+                                        "description": "Destination profile: srgb (default, converting to sRGB RGB-8) or a built-in eikopixel-cms profile id such as display-p3, adobe-rgb-compat, prophoto-compat, rec2020 or coated-cmyk."
+                                    }
+                                },
+                                "additionalProperties": false
+                            },
+                            "tracing": {
+                                "type": "object",
+                                "description": "Raster -> vector tracing options mapped onto eikogram::TracingOptions. A preset applies a built-in TracingPreset's option set first; explicit fields override it.",
+                                "properties": {
+                                    "preset": {
+                                        "type": "string",
+                                        "description": "Built-in preset id or display name: exact, auto-color, high-fidelity-photo, low-fidelity-photo, three-colors, six-colors, sixteen-colors, shades-of-gray, black-and-white-logo, sketched-art, silhouettes, line-art, technical-drawing, outline, flat-logo."
+                                    },
+                                    "mode": {
+                                        "type": "string",
+                                        "enum": ["exact", "black-and-white", "grayscale", "color"]
+                                    },
+                                    "alpha_threshold": {"type": "integer", "minimum": 0, "maximum": 255},
+                                    "simplify_tolerance": {"type": "number", "minimum": 0},
+                                    "max_colors": {"type": "integer", "minimum": 1},
+                                    "min_region_area": {"type": "integer", "minimum": 0},
+                                    "colors": {"type": "integer", "minimum": 2, "maximum": 256},
+                                    "color_detail": {"type": "number", "minimum": 0, "maximum": 100},
+                                    "threshold": {"type": "integer", "minimum": 0, "maximum": 255},
+                                    "noise": {"type": "integer", "minimum": 0},
+                                    "paths": {"type": "number", "minimum": 0, "maximum": 100},
+                                    "corners": {"type": "number", "minimum": 0, "maximum": 100},
+                                    "snap_curves_to_lines": {"type": "boolean"},
+                                    "shapes": {"type": "boolean"},
+                                    "strokes": {"type": "boolean"},
+                                    "fills": {"type": "boolean"},
+                                    "stroke_width": {"type": "number", "minimum": 0},
+                                    "ignore_white": {"type": "boolean"}
+                                },
+                                "additionalProperties": false
+                            },
+                            "background": {
+                                "type": "array",
+                                "description": "Straight-alpha RGBA-8 background colour behind the rasterized drawing for vector -> raster conversions (default transparent).",
+                                "items": {"type": "integer", "minimum": 0, "maximum": 255},
+                                "minItems": 4,
+                                "maxItems": 4
+                            }
+                        },
+                        "additionalProperties": false
                     }
                 },
                 "required": ["bytes_base64", "from", "to"],
@@ -204,7 +292,7 @@ pub fn definitions() -> Vec<Tool> {
                     },
                     "format": {
                         "type": "string",
-                        "description": "Format name: pdf, cgm, ps, svg, emf, wmf, png, dib, jpeg, webp, tiff, gif, bmp, avif, jxl, heic, psd or qr (case-insensitive)."
+                        "description": "Format name: pdf, cgm, ps, svg, emf, wmf, png, dib, jpeg, webp, tiff, gif, bmp, avif, jxl, heic, psd, pnm, tga, qoi, dds or qr (case-insensitive)."
                     },
                     "profile": {
                         "type": "string",
@@ -277,8 +365,8 @@ pub enum ToolError {
 
 impl ToolError {
     /// Stable machine-readable kind: `unsupported`, `decode`, `projection`,
-    /// `serialize`, `no_conform_lens`, `unknown_profile`, `no_repair`,
-    /// `invalid_format`, `invalid_base64` or `internal`.
+    /// `serialize`, `invalid_option`, `no_conform_lens`, `unknown_profile`,
+    /// `no_repair`, `invalid_format`, `invalid_base64` or `internal`.
     #[must_use]
     pub fn kind(&self) -> &'static str {
         match self {
@@ -286,6 +374,7 @@ impl ToolError {
             ToolError::Hub(claricle::Error::Decode { .. }) => "decode",
             ToolError::Hub(claricle::Error::Projection { .. }) => "projection",
             ToolError::Hub(claricle::Error::Serialize { .. }) => "serialize",
+            ToolError::Hub(claricle::Error::InvalidOption { .. }) => "invalid_option",
             ToolError::Hub(claricle::Error::NoConformLens { .. }) => "no_conform_lens",
             ToolError::Hub(claricle::Error::UnknownProfile { .. }) => "unknown_profile",
             ToolError::Hub(claricle::Error::NoRepair { .. }) => "no_repair",
@@ -303,7 +392,8 @@ impl ToolError {
 
     /// The JSON error `class`, matching the claricle-ffi/wasm error-body
     /// classes: `UnsupportedConversion`, `DecodeError`, `ProjectionError`,
-    /// `SerializeError`, `NoConformLens`, `UnknownProfile`, `NoRepair`,
+    /// `SerializeError`, `NoConformLens`, `UnknownProfile`, `NoRepair` (and
+    /// `ArgumentError` for `InvalidOption`),
     /// `C2paUnsupportedFormat`, `NoC2paManifest`, `C2paMalformed`,
     /// `C2paHashMismatch`, `ArgumentError` or `InternalError`.
     #[must_use]
@@ -313,6 +403,7 @@ impl ToolError {
             ToolError::Hub(claricle::Error::Decode { .. }) => "DecodeError",
             ToolError::Hub(claricle::Error::Projection { .. }) => "ProjectionError",
             ToolError::Hub(claricle::Error::Serialize { .. }) => "SerializeError",
+            ToolError::Hub(claricle::Error::InvalidOption { .. }) => "ArgumentError",
             ToolError::Hub(claricle::Error::NoConformLens { .. }) => "NoConformLens",
             ToolError::Hub(claricle::Error::UnknownProfile { .. }) => "UnknownProfile",
             ToolError::Hub(claricle::Error::NoRepair { .. }) => "NoRepair",
@@ -353,6 +444,9 @@ impl ToolError {
             }
             ToolError::Hub(claricle::Error::Projection { loss }) => {
                 body.insert("loss".into(), loss_view_json(loss));
+            }
+            ToolError::Hub(claricle::Error::InvalidOption { detail }) => {
+                body.insert("detail".into(), detail.clone().into());
             }
             ToolError::Hub(claricle::Error::NoConformLens { format }) => {
                 body.insert("format".into(), format.name().into());
@@ -489,12 +583,17 @@ pub fn call_tool(name: &str, arguments: &Value) -> Result<Value, CallError> {
             Ok(json!({ "supported": claricle::supports(from, to) }))
         }
         "claricle_convert" => {
-            check_arguments(arguments, &["bytes_base64", "from", "to", "page"])?;
+            check_arguments(
+                arguments,
+                &["bytes_base64", "from", "to", "page", "options"],
+            )?;
             let bytes = decode_bytes_argument(arguments)?;
             let from = parse_format(required_string(arguments, "from")?)?;
             let to = parse_format(required_string(arguments, "to")?)?;
             let page = optional_page(arguments, "page")?;
-            let (converted, loss) = claricle::convert_page(&bytes, from, to, page)?;
+            let options = optional_options(arguments)?;
+            let (converted, loss) =
+                claricle::convert_page_with_options(&bytes, from, to, page, &options)?;
             Ok(json!({
                 "bytes_base64": crate::base64::encode(&converted),
                 "loss": LossView::from_report(&loss),
@@ -615,6 +714,20 @@ fn decode_bytes_argument(arguments: &Map<String, Value>) -> Result<Vec<u8>, Call
     })
 }
 
+/// Reads the optional `options` argument: a [`claricle::ConvertOptions`] JSON
+/// object, defaulting to the unset options when omitted or null.
+fn optional_options(arguments: &Map<String, Value>) -> Result<claricle::ConvertOptions, CallError> {
+    match arguments.get("options") {
+        None | Some(Value::Null) => Ok(claricle::ConvertOptions::default()),
+        Some(value @ Value::Object(_)) => serde_json::from_value(value.clone()).map_err(|error| {
+            CallError::InvalidParams(format!("argument `options` is invalid: {error}"))
+        }),
+        Some(_) => Err(CallError::InvalidParams(
+            "argument `options` must be an object".into(),
+        )),
+    }
+}
+
 /// Reads the optional `page` page-index argument: a zero-based non-negative
 /// JSON integer, defaulting to 0 when omitted or null.
 fn optional_page(arguments: &Map<String, Value>, key: &str) -> Result<usize, CallError> {
@@ -661,7 +774,7 @@ mod tests {
             format_names(),
             [
                 "svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff",
-                "gif", "bmp", "avif", "jxl", "heic", "psd", "qr"
+                "gif", "bmp", "avif", "jxl", "heic", "psd", "pnm", "tga", "qoi", "dds", "qr"
             ]
         );
         assert_eq!(
@@ -684,6 +797,10 @@ mod tests {
             Format::Heic
         );
         assert_eq!(parse_format("PSD").expect("case-insensitive"), Format::Psd);
+        assert_eq!(parse_format("PNM").expect("case-insensitive"), Format::Pnm);
+        assert_eq!(parse_format("tga").expect("case-insensitive"), Format::Tga);
+        assert_eq!(parse_format("Qoi").expect("case-insensitive"), Format::Qoi);
+        assert_eq!(parse_format("DDS").expect("case-insensitive"), Format::Dds);
         let error = parse_format("webpx").expect_err("webpx is not a hub format");
         assert_eq!(error.kind(), "invalid_format");
         assert_eq!(error.class_name(), "ArgumentError");
@@ -704,8 +821,8 @@ mod tests {
         assert_eq!(matrix["dib"]["pdf"], true);
         assert_eq!(matrix["wmf"]["svg"], true);
         assert_eq!(matrix["wmf"]["png"], true);
-        assert_eq!(matrix["svg"]["wmf"], false);
-        assert_eq!(matrix["qr"]["wmf"], false);
+        assert_eq!(matrix["svg"]["wmf"], true);
+        assert_eq!(matrix["qr"]["wmf"], true);
         assert_eq!(matrix["png"]["jpeg"], true);
         assert_eq!(matrix["jpeg"]["png"], true);
         assert_eq!(matrix["svg"]["bmp"], true);
@@ -713,8 +830,8 @@ mod tests {
         assert_eq!(matrix["gif"]["qr"], true);
         assert_eq!(matrix["qr"]["jpeg"], true);
         assert_eq!(matrix["jpeg"]["jpeg"], false);
-        assert_eq!(matrix["jpeg"]["wmf"], false);
-        assert_eq!(matrix["bmp"]["wmf"], false);
+        assert_eq!(matrix["jpeg"]["wmf"], true);
+        assert_eq!(matrix["bmp"]["wmf"], true);
         assert_eq!(matrix["png"]["avif"], true);
         assert_eq!(matrix["avif"]["png"], true);
         assert_eq!(matrix["svg"]["jxl"], true);
@@ -722,8 +839,8 @@ mod tests {
         assert_eq!(matrix["heic"]["qr"], true);
         assert_eq!(matrix["qr"]["avif"], true);
         assert_eq!(matrix["avif"]["avif"], false);
-        assert_eq!(matrix["jxl"]["wmf"], false);
-        assert_eq!(matrix["heic"]["wmf"], false);
+        assert_eq!(matrix["jxl"]["wmf"], true);
+        assert_eq!(matrix["heic"]["wmf"], true);
         assert_eq!(matrix["psd"]["png"], true);
         assert_eq!(matrix["png"]["psd"], true);
         assert_eq!(matrix["psd"]["svg"], true);
@@ -731,8 +848,16 @@ mod tests {
         assert_eq!(matrix["psd"]["qr"], true);
         assert_eq!(matrix["qr"]["psd"], true);
         assert_eq!(matrix["psd"]["psd"], false);
-        assert_eq!(matrix["psd"]["wmf"], false);
+        assert_eq!(matrix["psd"]["wmf"], true);
         assert_eq!(matrix["wmf"]["psd"], true);
+        assert_eq!(matrix["wmf"]["wmf"], false);
+        assert_eq!(matrix["pnm"]["png"], true);
+        assert_eq!(matrix["png"]["tga"], true);
+        assert_eq!(matrix["qoi"]["dds"], true);
+        assert_eq!(matrix["svg"]["pnm"], true);
+        assert_eq!(matrix["tga"]["qr"], true);
+        assert_eq!(matrix["qr"]["qoi"], true);
+        assert_eq!(matrix["dds"]["dds"], false);
         let names: Vec<&str> = payload["formats"]
             .as_array()
             .expect("formats is an array")
@@ -794,7 +919,7 @@ mod tests {
             .expect("bmp is listed");
         assert_eq!(bmp["kind"], "raster");
         assert_eq!(bmp["conform_lens"], false);
-        for name in ["avif", "jxl", "heic", "psd"] {
+        for name in ["avif", "jxl", "heic", "psd", "pnm", "tga", "qoi", "dds"] {
             let format = formats
                 .iter()
                 .find(|format| format["name"] == name)
@@ -1019,5 +1144,104 @@ mod tests {
         };
         assert_eq!(error.kind(), "unknown_profile");
         assert_eq!(error.class_name(), "UnknownProfile");
+    }
+
+    #[test]
+    fn convert_schema_and_call_document_the_optional_options_argument() {
+        let convert = definitions()
+            .into_iter()
+            .find(|tool| tool.name == "claricle_convert")
+            .expect("claricle_convert is defined");
+        let options = &convert.input_schema["properties"]["options"];
+        assert_eq!(options["type"], "object");
+        assert_eq!(options["additionalProperties"], false);
+        assert_eq!(
+            options["properties"]["resize"]["properties"]["method"]["type"],
+            "string"
+        );
+        assert_eq!(
+            options["properties"]["color"]["properties"]["intent"]["enum"],
+            json!(["perceptual", "relative", "saturation", "absolute"])
+        );
+        assert_eq!(
+            options["properties"]["tracing"]["properties"]["mode"]["enum"],
+            json!(["exact", "black-and-white", "grayscale", "color"])
+        );
+        assert_eq!(options["properties"]["background"]["minItems"], 4);
+        assert!(convert.description.contains("`options`"));
+
+        let svg = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\">\
+<rect width=\"16\" height=\"16\" fill=\"#ff0000\"/></svg>";
+        let result = call_tool(
+            "claricle_convert",
+            &json!({
+                "bytes_base64": crate::base64::encode(svg.as_bytes()),
+                "from": "svg",
+                "to": "png",
+                "options": {"resize": {"scale": 2.0}, "background": [255, 255, 255, 255]}
+            }),
+        )
+        .expect("convert with options succeeds");
+        let bytes = crate::base64::decode(
+            result["bytes_base64"]
+                .as_str()
+                .expect("bytes_base64 is a string"),
+        )
+        .expect("PNG output is base64");
+        assert!(bytes.starts_with(b"\x89PNG\r\n\x1a\n"));
+        let width = u32::from_be_bytes(bytes[16..20].try_into().expect("IHDR width"));
+        let height = u32::from_be_bytes(bytes[20..24].try_into().expect("IHDR height"));
+        assert_eq!((width, height), (32, 32));
+        assert_eq!(result["loss"]["faithful"], false);
+        assert!(result["loss"]["entries"]
+            .as_array()
+            .expect("loss entries is an array")
+            .iter()
+            .any(|entry| entry["code"] == "precision_reduced"));
+
+        // Invalid option value: structured invalid_option ArgumentError.
+        let error = call_tool(
+            "claricle_convert",
+            &json!({
+                "bytes_base64": crate::base64::encode(svg.as_bytes()),
+                "from": "svg",
+                "to": "png",
+                "options": {"resize": {"scale": 0.0}}
+            }),
+        )
+        .expect_err("invalid scale is refused");
+        let CallError::Tool(error) = error else {
+            panic!("expected a tool error, got {error:?}");
+        };
+        assert_eq!(error.kind(), "invalid_option");
+        assert_eq!(error.class_name(), "ArgumentError");
+        assert!(error.to_json()["detail"].is_string());
+
+        // Unknown option key is an invalid-params error from serde.
+        assert!(matches!(
+            call_tool(
+                "claricle_convert",
+                &json!({
+                    "bytes_base64": crate::base64::encode(svg.as_bytes()),
+                    "from": "svg",
+                    "to": "png",
+                    "options": {"bogus": true}
+                }),
+            ),
+            Err(CallError::InvalidParams(_))
+        ));
+        // Non-object options is an invalid-params error.
+        assert!(matches!(
+            call_tool(
+                "claricle_convert",
+                &json!({
+                    "bytes_base64": crate::base64::encode(svg.as_bytes()),
+                    "from": "svg",
+                    "to": "png",
+                    "options": 5
+                }),
+            ),
+            Err(CallError::InvalidParams(_))
+        ));
     }
 }

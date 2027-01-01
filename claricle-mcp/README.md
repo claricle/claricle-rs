@@ -14,15 +14,15 @@ the tool surface) and a binary (`claricle-mcp`, the stdio server).
 |------|-----------|--------|
 | `claricle_formats` | none | `{ formats: [{ name, kind, conform_lens }], conversion_matrix: { <from>: { <to>: bool } } }` |
 | `claricle_supports` | `{ from, to }` | `{ supported: bool }` |
-| `claricle_convert` | `{ bytes_base64, from, to, page? }` | `{ bytes_base64, loss: { faithful, entries: [{ code, detail }] } }` |
+| `claricle_convert` | `{ bytes_base64, from, to, page?, options? }` | `{ bytes_base64, loss: { faithful, entries: [{ code, detail }] } }` |
 | `claricle_conform` | `{ bytes_base64, format, profile? }` | diagnostics-v1 report JSON |
 | `claricle_repair` | `{ bytes_base64, format }` | `{ bytes_base64, fixes: [{ code, message, details }], changed: bool }` |
 
 * Format names are `svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`, `dib`,
-  `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`, `heic`, `psd`, `qr`,
-  matched case-insensitively.
-  `wmf` is a source-only vector format: the hub converts it to every other
-  format, and every pair targeting `wmf` is unsupported.
+  `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`, `heic`, `psd`, `pnm`,
+  `tga`, `qoi`, `dds`, `qr`, matched case-insensitively.
+  `wmf` has both playback and a writer: every other format converts to and
+  from it (only the same-format pair `wmf -> wmf` is unsupported).
 * `bytes_base64` is standard base64 (RFC 4648, with or without padding).
   Converted bytes and loss entries have the same shape as `claricle-wasm`'s
   `convert` result.
@@ -35,6 +35,39 @@ the tool surface) and a binary (`claricle-mcp`, the stdio server).
   `page-selection-unsupported` entry; a PDF page index past the last page
   answers a `projection` error with the `page-out-of-range` entry (no output
   bytes). Invalid PDF bytes still answer a `decode` error.
+* `claricle_convert`'s optional `options` argument is a
+  `claricle::ConvertOptions` JSON object (omitted, `null` or `{}` is the
+  default conversion):
+  * `resize`: `{ width?, height?, scale?, method? }` — resize the pixel
+    surface with `eikopixel::resample` (`method`: `nearest`, `bilinear`,
+    `bicubic` (default), `bicubic-smoother`, `bicubic-sharper`,
+    `bicubic-automatic`, `lanczos3`, `preserve-details`); give `scale` or
+    `width`/`height` (`width` or `height` alone preserves the aspect ratio);
+  * `color`: `{ intent?, black_point_compensation?, target? }` — colour
+    manage the pixel surface with `eikopixel-cms` (`intent`: `perceptual`,
+    `relative` (default), `saturation`, `absolute`; `target`: `srgb`
+    (default, converts to sRGB RGB-8 via `convert_to_rgb8`) or a built-in
+    profile id such as `display-p3`, `adobe-rgb-compat`, `prophoto-compat`,
+    `rec2020`, `coated-cmyk`);
+  * `tracing`: `{ preset?, mode?, alpha_threshold?, simplify_tolerance?,
+    max_colors?, min_region_area?, colors?, color_detail?, threshold?,
+    noise?, paths?, corners?, snap_curves_to_lines?, shapes?, strokes?,
+    fills?, stroke_width?, ignore_white? }` — raster -> vector tracing
+    options mapped onto `eikogram::TracingOptions` (`preset`: `exact`,
+    `auto-color`, `high-fidelity-photo`, `low-fidelity-photo`,
+    `three-colors`, `six-colors`, `sixteen-colors`, `shades-of-gray`,
+    `black-and-white-logo`, `sketched-art`, `silhouettes`, `line-art`,
+    `technical-drawing`, `outline`, `flat-logo`; `mode`: `exact`,
+    `black-and-white`, `grayscale`, `color`);
+  * `background`: `[r, g, b, a]` straight-alpha RGBA-8 background colour
+    behind the rasterized drawing for vector -> raster conversions.
+
+  The option reports compose into the `loss` report (for example
+  `precision_reduced` from resampling, `profile_missing`/`alpha_dropped`/
+  `colorspace_converted` from colour management). An invalid option value
+  (zero scale, `scale` with `width`, unknown colour target or tracing
+  preset/mode) answers an `invalid_option` `ArgumentError`; an unknown
+  option key or non-object `options` is an `-32602` invalid-params error.
 * `claricle_conform` runs the format's Rust conformance lens (`pdf`:
   profiles `pdfa4`, `pdfua2`, `wtpdf`, default `structural`; `cgm`:
   `webcgm21`, default; `ps`: profiles `postscript-level-1`,
@@ -75,7 +108,7 @@ keys) answer `-32602`, and unparseable lines answer `-32700`. The server
 loop never stops on bad input.
 
 Tool failures (malformed base64, unknown format names, and the hub's
-`Unsupported` / `Decode` / `Projection` / `Serialize` /
+`Unsupported` / `Decode` / `Projection` / `Serialize` / `InvalidOption` /
 `NoConformLens` / `UnknownProfile` / `NoRepair` errors) are `isError: true`
 tool results: the error body is in `structuredContent` (and as JSON in the
 text content), with the same stable `kind` / `class` names as
@@ -89,6 +122,7 @@ non-PDF non-zero page) are `projection` errors whose `loss` carries the
 | `decode` | `DecodeError` | `format`, `detail` |
 | `projection` | `ProjectionError` | `loss` (`{ faithful, entries }`) |
 | `serialize` | `SerializeError` | `format`, `detail` |
+| `invalid_option` | `ArgumentError` | `detail` |
 | `no_conform_lens` | `NoConformLens` | `format` |
 | `unknown_profile` | `UnknownProfile` | `format`, `profile` |
 | `no_repair` | `NoRepair` | `format` |
@@ -103,8 +137,9 @@ Every error body also carries `message`.
 cargo build -p claricle-mcp --release
 
 # Unit tests (base64, tool surface, protocol dispatch) plus the integration
-# suite (real SVG -> EMF, WMF -> SVG, PDF, PostScript, SVG, PNG and EMF conform,
-# and a spawned-binary stdio session).
+# suite (real SVG -> EMF, WMF -> SVG and SVG -> WMF, PNG <-> PNM/TGA/QOI/DDS,
+# ConvertOptions, PDF, PostScript, SVG, PNG and EMF conform, and a
+# spawned-binary stdio session).
 cargo test -p claricle-mcp
 ```
 
@@ -217,13 +252,14 @@ unsupported same-format pair:
 {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"{\"class\":\"UnsupportedConversion\",\"kind\":\"unsupported\",\"message\":\"conversion svg -> svg is not implemented in the claricle hub (source and target are the same format)\",\"from\":\"svg\",\"to\":\"svg\"}"}],"structuredContent":{"class":"UnsupportedConversion","kind":"unsupported","message":"conversion svg -> svg is not implemented in the claricle hub (source and target are the same format)","from":"svg","to":"svg"},"isError":true}}
 ```
 
-`tools/list` advertises the four tools with their JSON input schemas; an
+`tools/list` advertises the five tools with their JSON input schemas; an
 MCP client discovers them after `initialize`.
 
 ## Crate layout
 
 * `src/tools.rs` — tool definitions, argument validation, hub calls
   (`claricle::supports`, `claricle::convert`, `claricle::convert_page`,
+  `claricle::convert_page_with_options` with `claricle::ConvertOptions`,
   `claricle::conform`) and the `ToolError` / `CallError` model.
 * `src/server.rs` — JSON-RPC 2.0 / MCP message dispatch (`handle_message`,
   `handle_line`) and the stdio loop (`serve`).

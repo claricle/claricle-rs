@@ -7,14 +7,14 @@
 //! ```text
 //! eikogram-svg -> eikogram -> eikogram-emf     (SVG -> EMF)
 //! eikogram-emf -> eikogram -> eikogram-svg     (EMF -> SVG)
-//! eikogram-emf::wmf -> eikogram                (WMF projection, source only)
+//! eikogram-emf::wmf <-> eikogram               (WMF projection: playback + writer)
 //! eikogram-cgm -> eikogram                     (CGM projection)
 //! eikogram-pdf -> eikogram                     (PDF projection)
 //! eikogram-ps -> eikogram                      (PostScript projection)
 //! eikogram -> eikogram::raster -> eikopixel    (vector -> rasterization)
 //! eikopixel -> eikogram::tracing -> eikogram   (raster -> vector tracing)
 //! eikopixel-png <-> eikopixel <-> eikopixel-dib (PNG <-> DIB raster lane)
-//! eikopixel-jpeg/webp/tiff/gif/bmp/avif/jxl/heic -> eikopixel (codec raster lane)
+//! eikopixel-jpeg/webp/tiff/gif/bmp/avif/jxl/heic/pnm/tga/qoi/dds -> eikopixel (codec raster lane)
 //! eikopixel-psd <-> eikopixel                 (PSD raster lane)
 //! eikomatrix-qr -> eikomatrix -> eikogram / eikopixel (QR lane)
 //! ```
@@ -28,6 +28,15 @@
 //! through [`convert`] and a loud `page-selection-unsupported` projection
 //! loss for any other page, and an out-of-range PDF page answers a loud
 //! `page-out-of-range` projection loss.
+//!
+//! [`convert_with_options`] and [`convert_page_with_options`] are the
+//! additive option-carrying forms: they take a [`ConvertOptions`] value
+//! covering pixel-surface resizing (`eikopixel::resample`), colour
+//! management (`eikopixel-cms` `SurfaceCmsExt`), raster -> vector tracing
+//! presets/options (mapped onto [`eikogram::TracingOptions`]) and a
+//! rasterization background colour. `ConvertOptions::default()` delegates to
+//! [`convert`] / [`convert_page`], so default-conversion bytes and reports
+//! are unchanged.
 //!
 //! [`conform`] takes the bytes, the source [`Format`], and an optional
 //! profile, and runs the format's Rust conformance lens
@@ -66,50 +75,58 @@
 //! (`ToMatrix` / `FromMatrix`) and the QR projections onto the drawing and
 //! surface super-models.
 //!
-//! | from \ to | `svg` | `emf` | `cgm` | `pdf` | `ps` | `wmf` | `png` | `dib` | `jpeg` | `webp` | `tiff` | `gif` | `bmp` | `avif` | `jxl` | `heic` | `psd` | `qr` |
-//! |-----------|-------|-------|-------|-------|------|-------|-------|-------|--------|--------|--------|-------|-------|--------|-------|--------|-------|------|
-//! | `svg`     | —     | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES  |
-//! | `emf`     | YES   | —     | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES  |
-//! | `cgm`     | YES   | YES   | —     | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES  |
-//! | `pdf`     | YES   | YES   | YES   | —     | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES  |
-//! | `ps`      | YES   | YES   | YES   | YES   | —    | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES  |
-//! | `wmf`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES  |
-//! | `png`     | YES   | YES   | YES   | YES   | YES  | —     | —     | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES  |
-//! | `dib`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | —     | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES  |
-//! | `jpeg`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | —      | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES  |
-//! | `webp`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | —      | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES  |
-//! | `tiff`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | —      | YES   | YES   | YES    | YES    | YES   | YES   | YES  |
-//! | `gif`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | —     | YES   | YES    | YES    | YES    | YES   | YES  |
-//! | `bmp`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | —     | YES    | YES    | YES    | YES   | YES  |
-//! | `avif`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | —      | YES   | YES    | YES   | YES  |
-//! | `jxl`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | —      | YES    | YES   | YES  |
-//! | `heic`    | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | —     | YES   | YES  |
-//! | `psd`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | —     | YES  |
-//! | `qr`      | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | —    |
+//! | from \ to | `svg` | `emf` | `cgm` | `pdf` | `ps` | `wmf` | `png` | `dib` | `jpeg` | `webp` | `tiff` | `gif` | `bmp` | `avif` | `jxl` | `heic` | `psd` | `pnm` | `tga` | `qoi` | `dds` | `qr` |
+//! |-----------|-------|-------|-------|-------|------|-------|-------|-------|--------|--------|--------|-------|-------|--------|-------|--------|-------|-------|-------|-------|-------|------|
+//! | `svg`     | —     | YES   | YES   | YES   | YES  | YES   | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES   | YES   | YES   | YES   | YES  |
+//! | `emf`     | YES   | —     | YES   | YES   | YES  | YES   | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES   | YES   | YES   | YES   | YES  |
+//! | `cgm`     | YES   | YES   | —     | YES   | YES  | YES   | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES   | YES   | YES   | YES   | YES  |
+//! | `pdf`     | YES   | YES   | YES   | —     | YES  | YES   | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES   | YES   | YES   | YES   | YES  |
+//! | `ps`      | YES   | YES   | YES   | YES   | —    | YES   | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES   | YES   | YES   | YES   | YES  |
+//! | `wmf`     | YES   | YES   | YES   | YES   | YES  | —     | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES   | YES   | YES   | YES   | YES  |
+//! | `png`     | YES   | YES   | YES   | YES   | YES  | YES   | —     | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES   | YES   | YES   | YES   | YES  |
+//! | `dib`     | YES   | YES   | YES   | YES   | YES  | YES   | YES   | —     | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES   | YES   | YES   | YES   | YES  |
+//! | `jpeg`    | YES   | YES   | YES   | YES   | YES  | YES   | YES   | YES   | —      | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES   | YES   | YES   | YES   | YES  |
+//! | `webp`    | YES   | YES   | YES   | YES   | YES  | YES   | YES   | YES   | YES    | —      | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES   | YES   | YES   | YES   | YES  |
+//! | `tiff`    | YES   | YES   | YES   | YES   | YES  | YES   | YES   | YES   | YES    | YES    | —      | YES   | YES   | YES    | YES   | YES    | YES   | YES   | YES   | YES   | YES   | YES  |
+//! | `gif`     | YES   | YES   | YES   | YES   | YES  | YES   | YES   | YES   | YES    | YES    | YES    | —     | YES   | YES    | YES   | YES    | YES   | YES   | YES   | YES   | YES   | YES  |
+//! | `bmp`     | YES   | YES   | YES   | YES   | YES  | YES   | YES   | YES   | YES    | YES    | YES    | YES   | —     | YES    | YES   | YES    | YES   | YES   | YES   | YES   | YES   | YES  |
+//! | `avif`    | YES   | YES   | YES   | YES   | YES  | YES   | YES   | YES   | YES    | YES    | YES    | YES   | YES   | —      | YES   | YES    | YES   | YES   | YES   | YES   | YES   | YES  |
+//! | `jxl`     | YES   | YES   | YES   | YES   | YES  | YES   | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | —      | YES    | YES   | YES   | YES   | YES   | YES   | YES  |
+//! | `heic`    | YES   | YES   | YES   | YES   | YES  | YES   | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | —     | YES   | YES   | YES   | YES   | YES   | YES  |
+//! | `psd`     | YES   | YES   | YES   | YES   | YES  | YES   | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | —     | YES   | YES   | YES   | YES   | YES  |
+//! | `pnm`     | YES   | YES   | YES   | YES   | YES  | YES   | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | —     | YES   | YES   | YES   | YES  |
+//! | `tga`     | YES   | YES   | YES   | YES   | YES  | YES   | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES   | —     | YES   | YES   | YES  |
+//! | `qoi`     | YES   | YES   | YES   | YES   | YES  | YES   | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES   | YES   | —     | YES   | YES  |
+//! | `dds`     | YES   | YES   | YES   | YES   | YES  | YES   | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES   | YES   | YES   | —     | YES  |
+//! | `qr`      | YES   | YES   | YES   | YES   | YES  | YES   | YES   | YES   | YES    | YES    | YES    | YES   | YES   | YES    | YES   | YES    | YES   | YES   | YES   | YES   | YES   | —    |
 //!
 //! * **Vector (`Svg`, `Emf`, `Cgm`, `Pdf`, `Ps`, `Wmf`)** — every ordered pair
 //!   composes `source -> Drawing -> target`: SVG through the `eikogram-svg`
-//!   projection, EMF through `eikogram-emf` 0.1.1, CGM through
-//!   `eikogram-cgm` 0.1.2, PDF through `eikogram-pdf` 0.1.2 (first page by
-//!   default; [`convert_page`] selects any page),
-//!   and PostScript (PS and EPS source) through `eikogram-ps` 0.1.6
-//!   (first page). WMF is a source-only vector format: standard and
-//!   placeable WMF metafiles are played into the drawing model through
-//!   `eikogram-emf` 0.1.1 (`eikogram_emf::wmf::parse` and
-//!   `eikogram_emf::eikogram::wmf::playback`), and the hub has no WMF writer,
-//!   so every pair targeting `wmf` answers [`Error::Unsupported`]. CGM input
-//!   accepts both the binary and the clear-text encodings.
+//!   0.2.4 projection, EMF and WMF through `eikogram-emf` 0.1.2 (EMF and WMF
+//!   playback into the drawing model, and the WMF writer
+//!   `eikogram_emf::eikogram::wmf::drawing_to_wmf` for targets), CGM through
+//!   `eikogram-cgm` 0.1.2, PDF through `eikogram-pdf` 0.1.3 (first page by
+//!   default; [`convert_page`] selects any page), and PostScript (PS and EPS
+//!   source) through `eikogram-ps` 0.1.7 (first page). WMF input accepts
+//!   standard and placeable metafiles; WMF output is a placeable WMF whose
+//!   lowering reports what WMF cannot express under the stable
+//!   `wmf-lower-*` codes (and refuses a non-finite or non-positive canvas
+//!   with `wmf-write-bounds`). CGM input accepts both the binary and the
+//!   clear-text encodings.
 //! * **Raster (`Png`, `Dib`, `Jpeg`, `Webp`, `Tiff`, `Gif`, `Bmp`, `Avif`,
-//!   `Jxl`, `Heic`, `Psd`)** — the hub's raster surface is the `eikopixel` 0.2
-//!   [`Surface`](eikopixel::Surface). The eight published codec crates —
-//!   `eikopixel-jpeg` 0.1.0, `eikopixel-webp` 0.1.0, `eikopixel-tiff` 0.1.0,
-//!   `eikopixel-gif` 0.1.0, `eikopixel-bmp` 0.1.0, `eikopixel-avif` 0.1.0,
-//!   `eikopixel-jxl` 0.1.0 and `eikopixel-heic` 0.1.0 — decode to and encode
-//!   from it with `EncodeOptions::default()` (JPEG quality 85 with 4:2:0
-//!   chroma subsampling, WebP lossless, TIFF uncompressed, GIF/BMP defaults,
-//!   AVIF lossy quality 80 at speed 6 with alpha quality 80, JPEG XL
-//!   lossless at distance 0 with effort 2, and HEIC lossy quality 80 in
-//!   YCbCr 4:2:0 at medium speed), and their decode/encode `LossReport`s
+//!   `Jxl`, `Heic`, `Psd`, `Pnm`, `Tga`, `Qoi`, `Dds`)** — the hub's raster
+//!   surface is the `eikopixel` 0.2 [`Surface`](eikopixel::Surface). The
+//!   published codec crates — `eikopixel-jpeg` 0.1.0, `eikopixel-webp`
+//!   0.1.0, `eikopixel-tiff` 0.1.0, `eikopixel-gif` 0.1.0, `eikopixel-bmp`
+//!   0.1.0, `eikopixel-avif` 0.1.0, `eikopixel-jxl` 0.1.0, `eikopixel-heic`
+//!   0.1.0, `eikopixel-pnm` 0.1.0, `eikopixel-tga` 0.1.0, `eikopixel-qoi`
+//!   0.1.0 and `eikopixel-dds` 0.1.0 — decode to and encode from it with
+//!   `EncodeOptions::default()` (JPEG quality 85 with 4:2:0 chroma
+//!   subsampling, WebP lossless, TIFF uncompressed, GIF/BMP defaults, AVIF
+//!   lossy quality 80 at speed 6 with alpha quality 80, JPEG XL lossless at
+//!   distance 0 with effort 2, HEIC lossy quality 80 in YCbCr 4:2:0 at
+//!   medium speed, Netpbm binary P5/P6/PAM, TGA run-length encoded, QOI
+//!   lossless and DDS uncompressed), and their decode/encode `LossReport`s
 //!   compose into the hub's report. `Psd` projects through `eikopixel-psd`
 //!   0.1.0: decode parses the PSD/PSB document and projects its stored merged
 //!   composite (`PsdDocument::merged_surface`, never a layer composite; a
@@ -118,29 +135,31 @@
 //!   `no_real_merged_data`), and encode writes a flattened PSD/PSB from the
 //!   surface (`eikopixel::FromSurface for PsdDocument`, with any surface ICC
 //!   profile embedded as resource 1039; a non-opaque alpha surface is written
-//!   as one `Composite` layer plus its merged composite). `Png` and `Dib` still
-//!   project through the `eikopixel-png` 0.2.0 and `eikopixel-dib` 0.1.0
-//!   models on the `eikopixel` 0.1 line (as do `eikogram` and
+//!   as one `Composite` layer plus its merged composite). `Png` and `Dib`
+//!   still project through the `eikopixel-png` 0.2.2 and `eikopixel-dib`
+//!   0.1.1 models on the `eikopixel` 0.1 line (as do `eikogram` and
 //!   `eikomatrix-qr`); the hub bridges the two surface models at that
 //!   boundary, lifting 0.1 layouts totally and reducing 16-bit channels
 //!   (`bit_depth_reduced`) or converting CMYK (`colorspace_converted`) on the
 //!   way back. Vector -> raster composes
 //!   `source -> Drawing -> Surface -> target` through the `eikogram`
 //!   rasterization lane (`eikogram::raster::rasterize`, the `raster` feature)
-//!   at scale 1.0 with a transparent background; it is faithful or loud like
+//!   at scale 1.0 with a transparent background (or the
+//!   [`ConvertOptions::background`] colour); it is faithful or loud like
 //!   every other pair. Raster -> vector composes
 //!   `source -> Surface -> Drawing -> target`: the `eikopixel` surface is
 //!   traced through the `eikogram` tracing lane (`eikogram::tracing::trace`,
 //!   the `tracing` feature) with the default [`eikogram::TracingOptions`] —
 //!   exact colours, exact pixel-boundary polygons, transparent pixels as
-//!   background — and the resulting drawing is projected into the vector
+//!   background — or the [`ConvertOptions::tracing`] mapping — and the
+//!   resulting drawing is projected into the vector
 //!   target through the vector lane's `FromDrawing` projection. Decode
 //!   losses, surface-bridge losses and the tracing loss report compose ahead
 //!   of the target projection's losses. Raster -> raster composes
 //!   `source -> Surface -> target`, merging the decode and encode reports in
 //!   order.
 //! * **Matrix (`Qr`)** — the QR lane composes through the `eikomatrix`
-//!   matrix-symbol super-model: `eikomatrix-qr` 0.1.1 projects a `QrMatrix`
+//!   matrix-symbol super-model: `eikomatrix-qr` 0.1.2 projects a `QrMatrix`
 //!   to and from `eikomatrix::Matrix` (`ToMatrix` / `FromMatrix`), to and
 //!   from the Eikogram Drawing Model (`ToDrawing` / `FromDrawing`,
 //!   module-unit shapes), and to and from the `eikopixel` pixel surface
@@ -168,13 +187,14 @@
 //!   through the drawing model.
 //!
 //! PS/EPS input and PDF output carry recoverable losses in the [`LossReport`]
-//! alongside the converted bytes; WMF playback records its `wmf-*` losses
-//! (an unsupported record, escape, version, palette or text option) the same
+//! alongside the converted bytes; WMF playback and WMF output record their
+//! `wmf-*` / `wmf-lower-*` losses (an unsupported record, escape, version,
+//! palette or text option; a lowered feature WMF cannot express) the same
 //! way, and a WMF whole-projection playback failure answers
 //! [`Error::Projection`] with the `wmf-playback` entry (a malformed record
 //! stream answers [`Error::Decode`]). Failed projections answer
-//! [`Error::Projection`]. Same-format pairs and every pair targeting `wmf`
-//! answer [`Error::Unsupported`].
+//! [`Error::Projection`]. Same-format pairs answer [`Error::Unsupported`];
+//! every other pair has a writer on the target side.
 //!
 //! The table marks the pairs wired in the hub; each pair is faithful when
 //! the source drawing carries only what the target can express. With the
@@ -204,7 +224,15 @@
 //!   `wmf-map-mode-unsupported`, `wmf-text-options-unsupported`,
 //!   `wmf-pen-style-unsupported`, and the rest of the stable WMF loss-code
 //!   table) while still returning the drawing; a whole-projection playback
-//!   failure refuses with `wmf-playback`;
+//!   failure refuses with `wmf-playback`. `wmf` targets — the WMF writer
+//!   records what WMF cannot express under `wmf-lower-*` codes
+//!   (`wmf-lower-canvas`, `wmf-lower-coordinate`, `wmf-lower-transform`,
+//!   `wmf-lower-clip`, `wmf-lower-state`, `wmf-lower-paint`,
+//!   `wmf-lower-fill`, `wmf-lower-pattern`, `wmf-lower-opacity`,
+//!   `wmf-lower-stroke`, `wmf-lower-dash`, `wmf-lower-text`,
+//!   `wmf-lower-image`, `wmf-lower-path`, `wmf-lower-objects`) while still
+//!   returning the bytes; a drawing whose canvas is not a finite positive
+//!   area refuses with `wmf-write-bounds`;
 //! * [`convert_page`] page selection — a PDF page index past the document's
 //!   last page answers `page-out-of-range`, and a non-PDF source with
 //!   `page > 0` answers `page-selection-unsupported` (both
@@ -214,13 +242,14 @@
 //!   answers the rasterizer's loss code (`text`, `image`, `pattern-fill`,
 //!   `hatch-fill`, `clip-from-path`);
 //! * the raster codec formats (`jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`,
-//!   `jxl`, `heic`) — the codec crates' stable loss codes compose into the
-//!   hub report:
-//!   `lossy_compression`, `alpha_dropped`, `chroma_subsampling`,
-//!   `metadata_dropped`, `bit_depth_reduced`, `animation_first_frame_only`,
+//!   `jxl`, `heic`, `pnm`, `tga`, `qoi`, `dds`) — the codec crates' stable
+//!   loss codes compose into the hub report: `lossy_compression`,
+//!   `alpha_dropped`, `chroma_subsampling`, `metadata_dropped`,
+//!   `bit_depth_reduced`, `animation_first_frame_only`,
 //!   `multi_page_first_page_only`, `associated_alpha`, `palette_quantisation`,
-//!   `alpha_binarized`, and `colorspace_converted`; an entry without the
-//!   codecs' `code: detail` prefix is recorded as `codec-loss`;
+//!   `alpha_binarized`, `colorspace_converted`, `precision_reduced`,
+//!   `range_clamped`, `non_finite_values` and `mip_levels_dropped`; an entry
+//!   without the codecs' `code: detail` prefix is recorded as `codec-loss`;
 //! * `psd` sources — the PSD/PSB merged-composite projection records the
 //!   `eikopixel-psd` 0.1.0 stable loss codes for what the stored composite
 //!   could not keep: `layers_flattened`, `layer_effects_dropped`,
@@ -239,13 +268,26 @@
 //!   (`polygon-limit`, `vertex-limit`), and a non-sRGB colour space
 //!   (`color-space`). A surface the tracer refuses to trace (zero extent,
 //!   oversized, malformed, or invalid options) answers [`Error::Projection`]
-//!   with the tracing error's code and detail.
+//!   with the tracing error's code and detail;
+//! * [`ConvertOptions`] — a `resize` records the resampler's stable codes
+//!   (`precision_reduced`, `layout_converted`, `range_clamped`); a `color`
+//!   conversion records the `eikopixel-cms` codes (`profile_missing`,
+//!   `profile_invalid`, `profile_unsupported`, `colorspace_converted`,
+//!   `bit_depth_reduced`, `alpha_dropped`, `palette_expanded`); invalid
+//!   option values (a non-positive scale, a `width`/`height`/`scale`
+//!   conflict, an unknown tracing preset/mode or colour target) answer
+//!   [`Error::InvalidOption`].
 
 use std::borrow::Cow;
 use std::fmt;
 
 use eikomatrix_qr::QrMatrix;
+use eikopixel::{ResampleMethod, ResampleOptions};
 use eikopixel_01::{FromSurface, ToSurface};
+use eikopixel_cms::{
+    BlackPointCompensation, Builtin as CmsBuiltin, Intent as CmsIntent, SurfaceCmsExt,
+};
+use serde::{Deserialize, Serialize};
 
 /// The diagnostics-v1 report model [`conform`] returns
 /// (`eikogram::diagnostics`; formerly the standalone lens-core crate).
@@ -253,6 +295,7 @@ pub use eikogram::diagnostics as lens_core;
 pub use eikogram::{Drawing, FromDrawing, LossEntry, LossReport, ToDrawing};
 pub use eikogram_svg::eikogram::SvgSource;
 pub use eikogram_svg::{Document as SvgDocument, Error as SvgError, Profile as SvgProfile};
+pub use eikopixel::FormatCaps;
 
 mod repair;
 pub use repair::{repair, RepairFix, RepairOutcome, REPAIR_MAX_BYTES, SVG_NAMESPACE};
@@ -273,13 +316,15 @@ pub enum Format {
     Cgm,
     Pdf,
     Ps,
-    /// Standard or placeable Windows Metafile (WMF); a source-only vector
-    /// format (the hub has no WMF writer).
+    /// Standard or placeable Windows Metafile (WMF): playback through
+    /// `eikogram-emf` 0.1.2 (`eikogram_emf::eikogram::wmf::playback`) as a
+    /// source and the `eikogram-emf` 0.1.2 WMF writer
+    /// (`eikogram_emf::eikogram::wmf::drawing_to_wmf`) as a target.
     Wmf,
     Png,
     Dib,
-    /// The eight published raster codec crates: JPEG, WebP, TIFF, GIF, BMP,
-    /// AVIF, JPEG XL and HEIC (all projected through the `eikopixel` 0.2 pixel
+    /// The published raster codec crates: JPEG, WebP, TIFF, GIF, BMP, AVIF,
+    /// JPEG XL and HEIC (all projected through the `eikopixel` 0.2 pixel
     /// surface).
     Jpeg,
     Webp,
@@ -293,6 +338,18 @@ pub enum Format {
     /// merged composite as the source and a flattened PSD/PSB as the target
     /// (both projected through the `eikopixel` 0.2 pixel surface).
     Psd,
+    /// Netpbm (PBM/PGM/PPM/PAM/PFM) through `eikopixel-pnm` 0.1.0 (the
+    /// `eikopixel` 0.2 pixel surface).
+    Pnm,
+    /// Truevision Targa (TGA) through `eikopixel-tga` 0.1.0 (the `eikopixel`
+    /// 0.2 pixel surface).
+    Tga,
+    /// Quite OK Image (QOI) through `eikopixel-qoi` 0.1.0 (the `eikopixel`
+    /// 0.2 pixel surface).
+    Qoi,
+    /// DirectDraw Surface (DDS) through `eikopixel-dds` 0.1.0 (the
+    /// `eikopixel` 0.2 pixel surface).
+    Dds,
     /// A QR symbol; the bytes are the standalone PNG rendering of the
     /// symbol (`eikomatrix_qr::to_png` with default options).
     Qr,
@@ -301,7 +358,7 @@ pub enum Format {
 impl Format {
     /// The format's lower-case name (`svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`,
     /// `png`, `dib`, `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`,
-    /// `heic`, `psd`, `qr`).
+    /// `heic`, `psd`, `pnm`, `tga`, `qoi`, `dds`, `qr`).
     #[must_use]
     pub fn name(self) -> &'static str {
         match self {
@@ -322,6 +379,10 @@ impl Format {
             Format::Jxl => "jxl",
             Format::Heic => "heic",
             Format::Psd => "psd",
+            Format::Pnm => "pnm",
+            Format::Tga => "tga",
+            Format::Qoi => "qoi",
+            Format::Dds => "dds",
             Format::Qr => "qr",
         }
     }
@@ -353,6 +414,10 @@ impl Format {
                 | Format::Jxl
                 | Format::Heic
                 | Format::Psd
+                | Format::Pnm
+                | Format::Tga
+                | Format::Qoi
+                | Format::Dds
         )
     }
 
@@ -364,9 +429,8 @@ impl Format {
     }
 
     /// Whether the hub wires an eikogram drawing projection for this format.
-    /// For [`Format::Wmf`] this is a source-only projection: WMF plays into
-    /// the drawing model, but the hub has no WMF writer (see
-    /// [`Format::has_writer`]).
+    /// Both directions are wired for [`Format::Wmf`]: playback into the
+    /// drawing model and the WMF writer.
     #[must_use]
     pub fn has_drawing_projection(self) -> bool {
         matches!(
@@ -376,11 +440,11 @@ impl Format {
     }
 
     /// Whether the hub wires a serializer into this format (it can be a
-    /// conversion target). [`Format::Wmf`] is source-only, so no pair targets
-    /// it.
+    /// conversion target). Every hub format has a writer; only the
+    /// same-format pairs remain unconvertible.
     #[must_use]
     pub fn has_writer(self) -> bool {
-        !matches!(self, Format::Wmf)
+        true
     }
 
     /// Whether the hub wires an `eikopixel` pixel-surface projection for this
@@ -388,6 +452,31 @@ impl Format {
     #[must_use]
     pub fn has_surface_projection(self) -> bool {
         self.is_raster()
+    }
+
+    /// The `eikopixel-caps` codec capability declaration for a raster format
+    /// (alpha, ICC, lossy, palette and dimension limits), or `None` for a
+    /// vector or matrix format.
+    #[must_use]
+    pub fn surface_caps(self) -> Option<FormatCaps> {
+        let caps_format = match self {
+            Format::Png => eikopixel_caps::Format::Png,
+            Format::Dib => eikopixel_caps::Format::Dib,
+            Format::Jpeg => eikopixel_caps::Format::Jpeg,
+            Format::Webp => eikopixel_caps::Format::Webp,
+            Format::Tiff => eikopixel_caps::Format::Tiff,
+            Format::Gif => eikopixel_caps::Format::Gif,
+            Format::Bmp => eikopixel_caps::Format::Bmp,
+            Format::Pnm => eikopixel_caps::Format::Pnm,
+            Format::Tga => eikopixel_caps::Format::Tga,
+            Format::Qoi => eikopixel_caps::Format::Qoi,
+            Format::Dds => eikopixel_caps::Format::Dds,
+            Format::Avif => eikopixel_caps::Format::Avif,
+            Format::Jxl => eikopixel_caps::Format::Jxl,
+            Format::Heic => eikopixel_caps::Format::Heic,
+            _ => return None,
+        };
+        Some(eikopixel_caps::caps(caps_format))
     }
 
     /// Whether the hub wires an `eikomatrix` matrix-symbol projection for
@@ -425,6 +514,9 @@ pub enum Error {
     Projection { loss: LossReport },
     /// The target format serializer refused the projected drawing.
     Serialize { format: Format, detail: String },
+    /// A [`ConvertOptions`] value is invalid or names an unknown
+    /// resize/colour/tracing option.
+    InvalidOption { detail: String },
     /// The format has no Rust conformance lens in the hub.
     NoConformLens { format: Format },
     /// The named profile is not defined by the format's conformance lens.
@@ -468,6 +560,9 @@ impl fmt::Display for Error {
             Error::Serialize { format, detail } => {
                 write!(f, "cannot serialize {format} output: {detail}")
             }
+            Error::InvalidOption { detail } => {
+                write!(f, "invalid conversion option: {detail}")
+            }
             Error::NoConformLens { format } => {
                 write!(f, "no Rust conform lens for {format}")
             }
@@ -508,6 +603,554 @@ impl fmt::Display for Error {
 }
 
 impl std::error::Error for Error {}
+
+// ---------------------------------------------------------------------------
+// Additive conversion options: ConvertOptions.
+// ---------------------------------------------------------------------------
+
+/// The resampling filter of [`ResizeOptions`] (the `eikopixel`
+/// [`ResampleMethod`](eikopixel::ResampleMethod) set).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ResizeMethod {
+    /// Nearest neighbour.
+    Nearest,
+    /// Bilinear interpolation.
+    Bilinear,
+    /// Keys bicubic (the default `eikopixel::ResampleMethod::Bicubic`).
+    #[default]
+    Bicubic,
+    /// Photoshop's Bicubic Smoother.
+    BicubicSmoother,
+    /// Photoshop's Bicubic Sharper.
+    BicubicSharper,
+    /// Photoshop's Bicubic Automatic.
+    BicubicAutomatic,
+    /// Lanczos-3 (accepts `lanczos3` or `lanczos-3`).
+    #[serde(alias = "lanczos-3")]
+    Lanczos3,
+    /// Photoshop's Preserve Details.
+    PreserveDetails,
+}
+
+impl ResizeMethod {
+    /// The `eikopixel` resampling filter.
+    #[must_use]
+    pub fn to_resample_method(self) -> ResampleMethod {
+        match self {
+            ResizeMethod::Nearest => ResampleMethod::Nearest,
+            ResizeMethod::Bilinear => ResampleMethod::Bilinear,
+            ResizeMethod::Bicubic => ResampleMethod::Bicubic,
+            ResizeMethod::BicubicSmoother => ResampleMethod::BicubicSmoother,
+            ResizeMethod::BicubicSharper => ResampleMethod::BicubicSharper,
+            ResizeMethod::BicubicAutomatic => ResampleMethod::BicubicAutomatic,
+            ResizeMethod::Lanczos3 => ResampleMethod::Lanczos3,
+            ResizeMethod::PreserveDetails => ResampleMethod::PreserveDetails,
+        }
+    }
+}
+
+/// The ICC rendering intent of a [`ColorOptions`] conversion.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ColorIntent {
+    /// Perceptual intent.
+    Perceptual,
+    /// Relative colorimetric intent (the default).
+    #[default]
+    #[serde(alias = "relative-colorimetric", alias = "relativecolorimetric")]
+    Relative,
+    /// Saturation intent.
+    Saturation,
+    /// Absolute colorimetric intent.
+    #[serde(alias = "absolute-colorimetric", alias = "absolutecolorimetric")]
+    Absolute,
+}
+
+impl ColorIntent {
+    /// The `eikopixel-cms` rendering intent.
+    #[must_use]
+    pub fn to_cms_intent(self) -> CmsIntent {
+        match self {
+            ColorIntent::Perceptual => CmsIntent::Perceptual,
+            ColorIntent::Relative => CmsIntent::RelativeColorimetric,
+            ColorIntent::Saturation => CmsIntent::Saturation,
+            ColorIntent::Absolute => CmsIntent::AbsoluteColorimetric,
+        }
+    }
+}
+
+/// Pixel-surface resize applied before the target projection
+/// (`eikopixel::resample`).
+///
+/// Give either `scale` or `width`/`height` (a missing dimension preserves
+/// the source aspect ratio); the resample loss report (for example
+/// `precision_reduced`) composes into the conversion's [`LossReport`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ResizeOptions {
+    /// Target width in pixels (aspect-preserving when `height` is omitted).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub width: Option<u32>,
+    /// Target height in pixels (aspect-preserving when `width` is omitted).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub height: Option<u32>,
+    /// Scale factor applied to both source dimensions; mutually exclusive
+    /// with `width`/`height`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scale: Option<f64>,
+    /// Resampling filter (default [`ResizeMethod::Bicubic`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub method: Option<ResizeMethod>,
+}
+
+impl ResizeOptions {
+    fn validate(&self) -> Result<(), Error> {
+        if self.scale.is_some() && (self.width.is_some() || self.height.is_some()) {
+            return Err(Error::InvalidOption {
+                detail: "resize: `scale` cannot be combined with `width`/`height`".into(),
+            });
+        }
+        if self.scale.is_none() && self.width.is_none() && self.height.is_none() {
+            return Err(Error::InvalidOption {
+                detail: "resize requires `scale`, `width` or `height`".into(),
+            });
+        }
+        if let Some(scale) = self.scale {
+            if !scale.is_finite() || scale <= 0.0 {
+                return Err(Error::InvalidOption {
+                    detail: format!("resize scale must be a finite positive number, got {scale}"),
+                });
+            }
+        }
+        if self.width == Some(0) || self.height == Some(0) {
+            return Err(Error::InvalidOption {
+                detail: "resize dimensions must be non-zero".into(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Resolves the target `(width, height)` for a source surface of
+    /// `width` x `height` pixels.
+    fn dimensions(&self, width: u32, height: u32) -> Result<(u32, u32), Error> {
+        let scaled = |value: u32, factor: f64| -> Result<u32, Error> {
+            let result = (f64::from(value) * factor).round();
+            if !result.is_finite() || result > f64::from(u32::MAX) {
+                return Err(Error::InvalidOption {
+                    detail: format!(
+                        "resize produces a dimension outside the u32 range ({value} * {factor})"
+                    ),
+                });
+            }
+            Ok((result as u32).max(1))
+        };
+        if let Some(scale) = self.scale {
+            return Ok((scaled(width, scale)?, scaled(height, scale)?));
+        }
+        match (self.width, self.height) {
+            (Some(w), Some(h)) => Ok((w, h)),
+            (Some(w), None) => {
+                let factor = f64::from(w) / f64::from(width);
+                Ok((w, scaled(height, factor)?))
+            }
+            (None, Some(h)) => {
+                let factor = f64::from(h) / f64::from(height);
+                Ok((scaled(width, factor)?, h))
+            }
+            (None, None) => Err(Error::InvalidOption {
+                detail: "resize requires `scale`, `width` or `height`".into(),
+            }),
+        }
+    }
+}
+
+/// Colour management applied to the pixel surface through `eikopixel-cms`
+/// (`SurfaceCmsExt`) before the target projection.
+///
+/// The destination is `srgb` by default — `Surface::convert_to_rgb8`, which
+/// yields sRGB RGB-8 — or any built-in `eikopixel-cms` profile id accepted
+/// by [`eikopixel_cms::Builtin::from_id`] (for example `display-p3`,
+/// `adobe-rgb-compat`, `prophoto-compat`, `rec2020`, `coated-cmyk`), which
+/// converts into that profile's colour space with
+/// `Surface::convert_color_space`. The colour-management loss report
+/// (`profile_missing`, `colorspace_converted`, `alpha_dropped`,
+/// `bit_depth_reduced`, `palette_expanded`, ...) composes into the
+/// conversion's [`LossReport`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ColorOptions {
+    /// ICC rendering intent (default [`ColorIntent::Relative`]).
+    pub intent: ColorIntent,
+    /// Black point compensation (default `false`).
+    pub black_point_compensation: bool,
+    /// Destination profile: `srgb` (the default, converting to sRGB RGB-8)
+    /// or a built-in `eikopixel-cms` profile id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+}
+
+impl ColorOptions {
+    fn validate(&self) -> Result<(), Error> {
+        let unknown = self
+            .target
+            .as_deref()
+            .filter(|target| CmsBuiltin::from_id(target).is_none());
+        if let Some(target) = unknown {
+            return Err(Error::InvalidOption {
+                detail: format!(
+                    "unknown colour target `{target}`; expected `srgb` or a built-in eikopixel-cms profile id"
+                ),
+            });
+        }
+        Ok(())
+    }
+}
+
+/// Options for the raster -> vector tracing lane, mapped onto
+/// [`eikogram::TracingOptions`].
+///
+/// A `preset` applies a built-in [`eikogram::TracingPreset`]'s full option
+/// set first (by preset id like `auto-color` or display name like
+/// `Auto Color`); explicit fields override the preset.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TraceOptions {
+    /// Built-in tracing preset id or display name (`exact`, `auto-color`,
+    /// `high-fidelity-photo`, `low-fidelity-photo`, `three-colors`,
+    /// `six-colors`, `sixteen-colors`, `shades-of-gray`,
+    /// `black-and-white-logo`, `sketched-art`, `silhouettes`, `line-art`,
+    /// `technical-drawing`, `outline`, `flat-logo`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preset: Option<String>,
+    /// Tracing mode: `exact` (default), `black-and-white`, `grayscale` or
+    /// `color`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<String>,
+    /// Alpha threshold: pixels at or below it are background.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alpha_threshold: Option<u8>,
+    /// Douglas–Peucker simplification tolerance in pixels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub simplify_tolerance: Option<f64>,
+    /// Maximum number of palette colours.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_colors: Option<usize>,
+    /// Minimum region area in pixels.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_region_area: Option<u32>,
+    /// Palette colour count (`colors`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub colors: Option<u32>,
+    /// Colour detail 0–100 (`color_detail`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color_detail: Option<f64>,
+    /// Black and White luminance threshold (`threshold`, 0–255).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub threshold: Option<u8>,
+    /// Noise floor in pixels (`noise`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub noise: Option<u32>,
+    /// Paths fidelity 0–100 (`paths`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub paths: Option<f64>,
+    /// Corners sensitivity 0–100 (`corners`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub corners: Option<f64>,
+    /// Snap nearly-straight curves to lines (`snap_curves_to_lines`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snap_curves_to_lines: Option<bool>,
+    /// Emit recognised shapes exactly (`shapes`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shapes: Option<bool>,
+    /// Trace thin components as stroked centre lines (`strokes`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub strokes: Option<bool>,
+    /// Trace areas as filled shapes (`fills`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fills: Option<bool>,
+    /// Widest feature traced as a centre-line stroke, in pixels
+    /// (`stroke_width`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stroke_width: Option<f64>,
+    /// Leave out white / near-white areas (`ignore_white`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ignore_white: Option<bool>,
+}
+
+impl TraceOptions {
+    /// Maps these options onto the `eikogram` tracing options.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidOption`] for an unknown preset or mode name.
+    pub fn to_tracing_options(&self) -> Result<eikogram::TracingOptions, Error> {
+        let mut options = match &self.preset {
+            Some(name) => {
+                let preset = parse_trace_preset(name).ok_or_else(|| Error::InvalidOption {
+                    detail: format!(
+                        "unknown tracing preset `{name}`; expected exact, auto-color, \
+                         high-fidelity-photo, low-fidelity-photo, three-colors, six-colors, \
+                         sixteen-colors, shades-of-gray, black-and-white-logo, sketched-art, \
+                         silhouettes, line-art, technical-drawing, outline or flat-logo"
+                    ),
+                })?;
+                eikogram::TracingOptions::preset(preset)
+            }
+            None => eikogram::TracingOptions::default(),
+        };
+        if let Some(mode) = &self.mode {
+            options.mode = parse_trace_mode(mode).ok_or_else(|| Error::InvalidOption {
+                detail: format!(
+                    "unknown tracing mode `{mode}`; expected exact, black-and-white, grayscale or color"
+                ),
+            })?;
+        }
+        if let Some(value) = self.alpha_threshold {
+            options.alpha_threshold = value;
+        }
+        if let Some(value) = self.simplify_tolerance {
+            options.simplify_tolerance = value;
+        }
+        if let Some(value) = self.max_colors {
+            options.max_colors = Some(value);
+        }
+        if let Some(value) = self.min_region_area {
+            options.min_region_area = value;
+        }
+        if let Some(value) = self.colors {
+            options.colors = value;
+        }
+        if let Some(value) = self.color_detail {
+            options.color_detail = value;
+        }
+        if let Some(value) = self.threshold {
+            options.threshold = value;
+        }
+        if let Some(value) = self.noise {
+            options.noise = value;
+        }
+        if let Some(value) = self.paths {
+            options.paths = value;
+        }
+        if let Some(value) = self.corners {
+            options.corners = value;
+        }
+        if let Some(value) = self.snap_curves_to_lines {
+            options.snap_curves_to_lines = value;
+        }
+        if let Some(value) = self.shapes {
+            options.shapes = value;
+        }
+        if let Some(value) = self.strokes {
+            options.strokes = value;
+        }
+        if let Some(value) = self.fills {
+            options.fills = value;
+        }
+        if let Some(value) = self.stroke_width {
+            options.stroke_width = value;
+        }
+        if let Some(value) = self.ignore_white {
+            options.ignore_white = value;
+        }
+        Ok(options)
+    }
+}
+
+/// Parses a tracing preset id (`auto-color`) or display name (`Auto Color`).
+fn parse_trace_preset(name: &str) -> Option<eikogram::TracingPreset> {
+    use eikogram::TracingPreset;
+    let key: String = name
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|character| {
+            if character == '_' || character == ' ' {
+                '-'
+            } else {
+                character
+            }
+        })
+        .filter(|character| character.is_ascii_alphanumeric() || *character == '-')
+        .collect();
+    let preset = match key.as_str() {
+        "exact" => TracingPreset::Exact,
+        "auto-color" | "autocolor" | "auto-colour" => TracingPreset::AutoColor,
+        "high-fidelity-photo" | "highfidelityphoto" => TracingPreset::HighFidelityPhoto,
+        "low-fidelity-photo" | "lowfidelityphoto" => TracingPreset::LowFidelityPhoto,
+        "three-color" | "three-colors" | "threecolors" | "3-color" | "3-colors" | "3colors" => {
+            TracingPreset::ThreeColors
+        }
+        "six-color" | "six-colors" | "sixcolors" | "6-color" | "6-colors" | "6colors" => {
+            TracingPreset::SixColors
+        }
+        "sixteen-color" | "sixteen-colors" | "sixteencolors" | "16-color" | "16-colors"
+        | "16colors" => TracingPreset::SixteenColors,
+        "shades-of-gray" | "shadesofgray" | "shades-of-grey" | "shadesofgrey" => {
+            TracingPreset::ShadesOfGray
+        }
+        "black-and-white-logo" | "blackandwhitelogo" => TracingPreset::BlackAndWhiteLogo,
+        "sketched-art" | "sketchedart" => TracingPreset::SketchedArt,
+        "silhouettes" => TracingPreset::Silhouettes,
+        "line-art" | "lineart" => TracingPreset::LineArt,
+        "technical-drawing" | "technicaldrawing" => TracingPreset::TechnicalDrawing,
+        "outline" => TracingPreset::Outline,
+        "flat-logo" | "flatlogo" => TracingPreset::FlatLogo,
+        _ => return TracingPreset::from_name(name),
+    };
+    Some(preset)
+}
+
+/// Parses a tracing mode name (`exact`, `black-and-white`, `grayscale`,
+/// `color`).
+fn parse_trace_mode(name: &str) -> Option<eikogram::TracingMode> {
+    use eikogram::TracingMode;
+    let key: String = name
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|character| {
+            if character == '_' || character == ' ' {
+                '-'
+            } else {
+                character
+            }
+        })
+        .collect();
+    match key.as_str() {
+        "exact" => Some(TracingMode::Exact),
+        "black-and-white" | "blackandwhite" | "black-white" | "bw" => {
+            Some(TracingMode::BlackAndWhite)
+        }
+        "grayscale" | "greyscale" | "gray" | "grey" => Some(TracingMode::Grayscale),
+        "color" | "colour" => Some(TracingMode::Color),
+        _ => None,
+    }
+}
+
+/// Additive conversion options for [`convert_with_options`] and
+/// [`convert_page_with_options`].
+///
+/// `ConvertOptions::default()` delegates to [`convert`] / [`convert_page`],
+/// so default-conversion bytes and loss reports are unchanged. Each field is
+/// optional and applies only where the conversion passes through the
+/// corresponding super-model stage:
+///
+/// * `resize` and `color` apply to the `eikopixel` pixel surface of every
+///   raster lane (raster -> raster, raster -> vector, vector -> raster, and
+///   the matrix surface lane) before the target projection;
+/// * `tracing` applies to the raster -> vector tracing lane;
+/// * `background` applies to vector -> raster rasterization (the
+///   `eikogram` rasterizer's background colour).
+///
+/// The options serialize to JSON for the MCP server and the wasm binding.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct ConvertOptions {
+    /// Resize the pixel surface with `eikopixel::resample`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resize: Option<ResizeOptions>,
+    /// Colour-manage the pixel surface with `eikopixel-cms`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub color: Option<ColorOptions>,
+    /// Tracing options for the raster -> vector lane.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tracing: Option<TraceOptions>,
+    /// Straight-alpha RGBA-8 background colour behind the rasterized
+    /// drawing for vector -> raster conversions (default: transparent).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub background: Option<[u8; 4]>,
+}
+
+impl ConvertOptions {
+    /// Whether every option is unset (the default conversion).
+    #[must_use]
+    pub fn is_default(&self) -> bool {
+        self.resize.is_none()
+            && self.color.is_none()
+            && self.tracing.is_none()
+            && self.background.is_none()
+    }
+
+    /// Validates the option values before any decoding work.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::InvalidOption`] for a non-positive or non-finite
+    /// resize scale, a `width`/`height`/`scale` conflict, an unknown colour
+    /// target, or an unknown tracing preset or mode.
+    pub fn validate(&self) -> Result<(), Error> {
+        if let Some(resize) = &self.resize {
+            resize.validate()?;
+        }
+        if let Some(color) = &self.color {
+            color.validate()?;
+        }
+        if let Some(tracing) = &self.tracing {
+            tracing.to_tracing_options()?;
+        }
+        Ok(())
+    }
+}
+
+/// Lifts an `eikopixel`/`eikopixel-cms` option report into the hub's
+/// [`LossReport`]: entries with a stable `code: detail` prefix keep their
+/// code, anything else is recorded as `fallback`.
+fn lift_option_loss(loss: eikopixel::LossReport, fallback: &str) -> LossReport {
+    let mut report = LossReport::faithful();
+    for message in loss.into_losses() {
+        match message.split_once(": ") {
+            Some((code, detail)) if is_loss_code(code) => report.push(code, detail),
+            _ => report.push(fallback, message),
+        }
+    }
+    report
+}
+
+/// Applies the pixel-surface [`ConvertOptions`] (`resize` then `color`) and
+/// merges their loss reports into `loss`.
+fn apply_surface_options(
+    surface: eikopixel::Surface,
+    options: &ConvertOptions,
+    loss: &mut LossReport,
+) -> Result<eikopixel::Surface, Error> {
+    let surface = if let Some(resize) = &options.resize {
+        let (width, height) = resize.dimensions(surface.width, surface.height)?;
+        let method = resize.method.unwrap_or_default().to_resample_method();
+        let resample_options = ResampleOptions::new(method);
+        let (resized, report) = eikopixel::resample(&surface, width, height, &resample_options)
+            .map_err(|report| Error::Projection {
+                loss: lift_option_loss(report, "resample"),
+            })?;
+        loss.merge(lift_option_loss(report, "resample"));
+        resized
+    } else {
+        surface
+    };
+    let surface = if let Some(color) = &options.color {
+        let intent = color.intent.to_cms_intent();
+        let bpc = BlackPointCompensation::from(color.black_point_compensation);
+        let converted = match color.target.as_deref() {
+            None => surface.convert_to_rgb8(intent, bpc),
+            Some(target) => match CmsBuiltin::from_id(target) {
+                Some(CmsBuiltin::Srgb) => surface.convert_to_rgb8(intent, bpc),
+                Some(builtin) => surface.convert_color_space(builtin.profile(), intent, bpc),
+                None => Err(eikopixel::LossReport::single(format!(
+                    "color-management: unknown colour target `{target}`"
+                ))),
+            },
+        }
+        .map_err(|report| Error::Projection {
+            loss: lift_option_loss(report, "color-management"),
+        })?;
+        loss.merge(lift_option_loss(converted.1, "color-management"));
+        converted.0
+    } else {
+        surface
+    };
+    Ok(surface)
+}
 
 /// Converts `bytes` from `from` to `to` through the super-models.
 ///
@@ -593,8 +1236,108 @@ pub fn convert_page(
     to: Format,
     page: usize,
 ) -> Result<(Vec<u8>, LossReport), Error> {
-    if page == 0 {
+    convert_page_with_options(bytes, from, to, page, &ConvertOptions::default())
+}
+
+/// Converts `bytes` from `from` to `to` with additive [`ConvertOptions`].
+///
+/// `ConvertOptions::default()` delegates to [`convert`], so default bytes and
+/// loss reports are unchanged for every pair. With options set:
+///
+/// * `resize` and `color` apply to the `eikopixel` pixel surface of the
+///   raster lanes (raster -> raster, raster -> vector, vector -> raster and
+///   the matrix surface lane) before the target projection, composing the
+///   resampler's / colour management's loss report ahead of the target
+///   report;
+/// * `tracing` maps onto [`eikogram::TracingOptions`] for the raster ->
+///   vector tracing lane;
+/// * `background` sets the `eikogram` rasterizer background colour for
+///   vector -> raster conversions.
+///
+/// Options that name a stage the pair does not pass through (for example
+/// `tracing` on a vector -> vector pair) are validated and then ignored;
+/// option values are validated before the source bytes are decoded.
+///
+/// # Errors
+///
+/// The same errors as [`convert`], plus [`Error::InvalidOption`] when an
+/// option value is invalid (a non-positive scale, a `width`/`height`/`scale`
+/// conflict, an unknown colour target or an unknown tracing preset/mode).
+pub fn convert_with_options(
+    bytes: &[u8],
+    from: Format,
+    to: Format,
+    options: &ConvertOptions,
+) -> Result<(Vec<u8>, LossReport), Error> {
+    if options.is_default() {
         return convert(bytes, from, to);
+    }
+    options.validate()?;
+    if from == to || !to.has_writer() {
+        return Err(Error::Unsupported { from, to });
+    }
+    if from.has_drawing_projection() && (to.has_drawing_projection() || to.has_surface_projection())
+    {
+        let mut loss = LossReport::faithful();
+        let drawing = drawing_from(bytes, from, &mut loss)?;
+        let (output, target_loss) = if to.has_surface_projection() {
+            vector_to_raster_with_options(&drawing, to, options)?
+        } else {
+            drawing_to(&drawing, to)?
+        };
+        loss.merge(target_loss);
+        return Ok((output, loss));
+    }
+    if from.has_surface_projection() && to.has_drawing_projection() {
+        let mut loss = LossReport::faithful();
+        let drawing = traced_drawing_from_with_options(bytes, from, &mut loss, options)?;
+        let (output, target_loss) = drawing_to(&drawing, to)?;
+        loss.merge(target_loss);
+        return Ok((output, loss));
+    }
+    if from.has_surface_projection() && to.has_surface_projection() {
+        let mut loss = LossReport::faithful();
+        let surface = surface_from(bytes, from, &mut loss)?;
+        let surface = apply_surface_options(surface, options, &mut loss)?;
+        let (output, target_loss) = surface_to(&surface, to)?;
+        loss.merge(target_loss);
+        return Ok((output, loss));
+    }
+    if from.has_matrix_projection() || to.has_matrix_projection() {
+        return matrix_convert_with_options(bytes, from, to, options);
+    }
+    Err(Error::Unsupported { from, to })
+}
+
+/// Converts the selected page of a multi-page source from `from` to `to`
+/// with additive [`ConvertOptions`].
+///
+/// `ConvertOptions::default()` behaves exactly like [`convert_page`] (and
+/// `page == 0` delegates to [`convert_with_options`] for every source).
+/// PDF page selection composes the same target lanes with the options: the
+/// vector/raster target lanes through [`vector_to_raster_with_options`] and
+/// [`drawing_to`], and the QR matrix lane through
+/// [`matrix_to_with_options`]. Options are validated before decoding; a
+/// non-PDF source with `page > 0` answers `page-selection-unsupported` and an
+/// out-of-range PDF page answers `page-out-of-range`, exactly as
+/// [`convert_page`].
+///
+/// # Errors
+///
+/// The same errors as [`convert_page`], plus [`Error::InvalidOption`] for an
+/// invalid option value.
+pub fn convert_page_with_options(
+    bytes: &[u8],
+    from: Format,
+    to: Format,
+    page: usize,
+    options: &ConvertOptions,
+) -> Result<(Vec<u8>, LossReport), Error> {
+    if page == 0 {
+        return convert_with_options(bytes, from, to, options);
+    }
+    if !options.is_default() {
+        options.validate()?;
     }
     if from == to || !to.has_writer() {
         return Err(Error::Unsupported { from, to });
@@ -628,10 +1371,10 @@ pub fn convert_page(
     let drawing = projected.drawing;
     let mut loss = LossReport::faithful();
     let (output, target_loss) = if to.has_surface_projection() {
-        vector_to_raster(&drawing, to)?
+        vector_to_raster_with_options(&drawing, to, options)?
     } else if to.has_matrix_projection() {
         let matrix = QrMatrix::from_drawing(&drawing).map_err(|loss| Error::Projection { loss })?;
-        matrix_to(&matrix, to)?
+        matrix_to_with_options(&matrix, to, options)?
     } else if to.has_drawing_projection() {
         drawing_to(&drawing, to)?
     } else {
@@ -776,6 +1519,10 @@ pub fn conform(
         | Format::Jxl
         | Format::Heic
         | Format::Psd
+        | Format::Pnm
+        | Format::Tga
+        | Format::Qoi
+        | Format::Dds
         | Format::Qr => Err(Error::NoConformLens { format: from }),
     }
 }
@@ -824,6 +1571,10 @@ fn conform_profiles(format: Format) -> Vec<&'static str> {
         | Format::Jxl
         | Format::Heic
         | Format::Psd
+        | Format::Pnm
+        | Format::Tga
+        | Format::Qoi
+        | Format::Dds
         | Format::Qr => Vec::new(),
     }
 }
@@ -837,11 +1588,28 @@ fn conform_profiles(format: Format) -> Vec<&'static str> {
 /// target surface-projected format. A rasterizer [`LossReport`] is answered
 /// as [`Error::Projection`], never a silent drop.
 fn vector_to_raster(drawing: &Drawing, to: Format) -> Result<(Vec<u8>, LossReport), Error> {
-    let options = eikogram::raster::RasterOptions::default();
-    let surface = eikogram::raster::rasterize(drawing, &options)
+    vector_to_raster_with_options(drawing, to, &ConvertOptions::default())
+}
+
+/// Rasterizes `drawing` with the [`ConvertOptions`] `background` and
+/// applies the surface `resize`/`color` options before the target encode.
+fn vector_to_raster_with_options(
+    drawing: &Drawing,
+    to: Format,
+    options: &ConvertOptions,
+) -> Result<(Vec<u8>, LossReport), Error> {
+    let raster_options = eikogram::raster::RasterOptions {
+        background: options.background,
+        ..eikogram::raster::RasterOptions::default()
+    };
+    let surface = eikogram::raster::rasterize(drawing, &raster_options)
         .map_err(|loss| Error::Projection { loss })?;
     let surface = surface_from_legacy(surface);
-    surface_to(&surface, to)
+    let mut loss = LossReport::faithful();
+    let surface = apply_surface_options(surface, options, &mut loss)?;
+    let (output, target_loss) = surface_to(&surface, to)?;
+    loss.merge(target_loss);
+    Ok((output, loss))
 }
 
 // ---------------------------------------------------------------------------
@@ -860,9 +1628,27 @@ fn traced_drawing_from(
     format: Format,
     loss: &mut LossReport,
 ) -> Result<Drawing, Error> {
+    traced_drawing_from_with_options(bytes, format, loss, &ConvertOptions::default())
+}
+
+/// Decodes `bytes` as a raster `format`, applies the surface
+/// `resize`/`color` options, and traces the surface through
+/// `eikogram::tracing::trace` with the [`ConvertOptions::tracing`] mapping
+/// (the default [`eikogram::TracingOptions`] when unset).
+fn traced_drawing_from_with_options(
+    bytes: &[u8],
+    format: Format,
+    loss: &mut LossReport,
+    options: &ConvertOptions,
+) -> Result<Drawing, Error> {
     let surface = surface_from(bytes, format, loss)?;
+    let surface = apply_surface_options(surface, options, loss)?;
     let legacy = surface_to_legacy(&surface, loss).map_err(|loss| Error::Projection { loss })?;
-    let traced = eikogram::trace(&legacy, &eikogram::TracingOptions::default());
+    let tracing_options = match &options.tracing {
+        Some(trace) => trace.to_tracing_options()?,
+        None => eikogram::TracingOptions::default(),
+    };
+    let traced = eikogram::trace(&legacy, &tracing_options);
     let (drawing, tracing_loss) = traced.map_err(|error| Error::Projection {
         loss: lift_tracing_error(error),
     })?;
@@ -1028,6 +1814,10 @@ fn drawing_from(bytes: &[u8], format: Format, loss: &mut LossReport) -> Result<D
         | Format::Jxl
         | Format::Heic
         | Format::Psd
+        | Format::Pnm
+        | Format::Tga
+        | Format::Qoi
+        | Format::Dds
         | Format::Qr => Err(Error::Unsupported {
             from: format,
             to: format,
@@ -1106,8 +1896,16 @@ fn drawing_to(drawing: &Drawing, format: Format) -> Result<(Vec<u8>, LossReport)
                 .map_err(|loss| Error::Projection { loss })?;
             Ok((bytes, LossReport::faithful()))
         }
-        Format::Wmf
-        | Format::Png
+        Format::Wmf => {
+            // `drawing_to_wmf` returns the placeable WMF bytes together with
+            // the lowering LossReport (faithful-or-loud); `write_wmf` would
+            // refuse any loss instead, and a non-finite/non-positive canvas
+            // is the only `Err` (the `wmf-write-bounds` projection refusal).
+            let lowered = eikogram_emf::eikogram::wmf::drawing_to_wmf(drawing)
+                .map_err(|loss| Error::Projection { loss })?;
+            Ok((lowered.bytes, lowered.loss))
+        }
+        Format::Png
         | Format::Dib
         | Format::Jpeg
         | Format::Webp
@@ -1118,6 +1916,10 @@ fn drawing_to(drawing: &Drawing, format: Format) -> Result<(Vec<u8>, LossReport)
         | Format::Jxl
         | Format::Heic
         | Format::Psd
+        | Format::Pnm
+        | Format::Tga
+        | Format::Qoi
+        | Format::Dds
         | Format::Qr => Err(Error::Unsupported {
             from: format,
             to: format,
@@ -1197,6 +1999,26 @@ fn surface_from(
         Format::Heic => decode_codec(
             format,
             eikopixel_heic::decode(bytes).map_err(|error| error.to_string()),
+            loss,
+        ),
+        Format::Pnm => decode_codec(
+            format,
+            eikopixel_pnm::decode(bytes).map_err(|error| error.to_string()),
+            loss,
+        ),
+        Format::Tga => decode_codec(
+            format,
+            eikopixel_tga::decode(bytes).map_err(|error| error.to_string()),
+            loss,
+        ),
+        Format::Qoi => decode_codec(
+            format,
+            eikopixel_qoi::decode(bytes).map_err(|error| error.to_string()),
+            loss,
+        ),
+        Format::Dds => decode_codec(
+            format,
+            eikopixel_dds::decode(bytes).map_err(|error| error.to_string()),
             loss,
         ),
         Format::Psd => {
@@ -1555,6 +2377,26 @@ fn surface_to(
             eikopixel_heic::encode(surface, &eikopixel_heic::EncodeOptions::default())
                 .map_err(|error| error.to_string()),
         ),
+        Format::Pnm => encode_codec(
+            format,
+            eikopixel_pnm::encode(surface, &eikopixel_pnm::EncodeOptions::default())
+                .map_err(|error| error.to_string()),
+        ),
+        Format::Tga => encode_codec(
+            format,
+            eikopixel_tga::encode(surface, &eikopixel_tga::EncodeOptions::default())
+                .map_err(|error| error.to_string()),
+        ),
+        Format::Qoi => encode_codec(
+            format,
+            eikopixel_qoi::encode(surface, &eikopixel_qoi::EncodeOptions::default())
+                .map_err(|error| error.to_string()),
+        ),
+        Format::Dds => encode_codec(
+            format,
+            eikopixel_dds::encode(surface, &eikopixel_dds::EncodeOptions::default())
+                .map_err(|error| error.to_string()),
+        ),
         Format::Psd => {
             let document =
                 eikopixel_psd::eikopixel::PsdDocument::from_surface(surface).map_err(|report| {
@@ -1615,12 +2457,23 @@ fn qr_bytes(matrix: &QrMatrix) -> Vec<u8> {
 /// vector format (through the drawing model) or a raster format (through
 /// the pixel surface).
 fn matrix_convert(bytes: &[u8], from: Format, to: Format) -> Result<(Vec<u8>, LossReport), Error> {
+    matrix_convert_with_options(bytes, from, to, &ConvertOptions::default())
+}
+
+/// [`matrix_convert`] with the pixel-surface [`ConvertOptions`] applied to
+/// the surface side of the matrix lane.
+fn matrix_convert_with_options(
+    bytes: &[u8],
+    from: Format,
+    to: Format,
+    options: &ConvertOptions,
+) -> Result<(Vec<u8>, LossReport), Error> {
     if !has_any_projection(from) || !has_any_projection(to) {
         return Err(Error::Unsupported { from, to });
     }
     let mut loss = LossReport::faithful();
-    let matrix = matrix_from(bytes, from, &mut loss)?;
-    let (output, target_loss) = matrix_to(&matrix, to)?;
+    let matrix = matrix_from(bytes, from, &mut loss, options)?;
+    let (output, target_loss) = matrix_to_with_options(&matrix, to, options)?;
     loss.merge(target_loss);
     Ok((output, loss))
 }
@@ -1630,7 +2483,12 @@ fn matrix_convert(bytes: &[u8], from: Format, to: Format) -> Result<(Vec<u8>, Lo
 /// vector format through its drawing projection and
 /// [`QrMatrix::from_drawing`]; a raster format through its surface
 /// projection and `eikomatrix_qr::from_surface`.
-fn matrix_from(bytes: &[u8], format: Format, loss: &mut LossReport) -> Result<QrMatrix, Error> {
+fn matrix_from(
+    bytes: &[u8],
+    format: Format,
+    loss: &mut LossReport,
+    options: &ConvertOptions,
+) -> Result<QrMatrix, Error> {
     match format {
         Format::Qr => {
             let png = eikopixel_png::Png::decode(bytes).map_err(|error| Error::Decode {
@@ -1658,8 +2516,13 @@ fn matrix_from(bytes: &[u8], format: Format, loss: &mut LossReport) -> Result<Qr
         | Format::Avif
         | Format::Jxl
         | Format::Heic
-        | Format::Psd => {
+        | Format::Psd
+        | Format::Pnm
+        | Format::Tga
+        | Format::Qoi
+        | Format::Dds => {
             let surface = surface_from(bytes, format, loss)?;
+            let surface = apply_surface_options(surface, options, loss)?;
             let legacy =
                 surface_to_legacy(&surface, loss).map_err(|loss| Error::Projection { loss })?;
             let rgba = legacy_rgba8(legacy).map_err(|loss| Error::Projection { loss })?;
@@ -1672,17 +2535,21 @@ fn matrix_from(bytes: &[u8], format: Format, loss: &mut LossReport) -> Result<Qr
 
 /// Projects `matrix` into `format`: `Qr` as its canonical PNG bytes, a
 /// vector format through the drawing model (`QrMatrix::to_drawing`), a
-/// raster format through the pixel surface (`QrMatrix::to_surface`).
-fn matrix_to(matrix: &QrMatrix, to: Format) -> Result<(Vec<u8>, LossReport), Error> {
+/// raster format through the pixel surface (`QrMatrix::to_surface`), with
+/// the pixel-surface [`ConvertOptions`] applied to the raster targets.
+fn matrix_to_with_options(
+    matrix: &QrMatrix,
+    to: Format,
+    options: &ConvertOptions,
+) -> Result<(Vec<u8>, LossReport), Error> {
     match to {
         Format::Qr => Ok((qr_bytes(matrix), LossReport::faithful())),
-        Format::Svg | Format::Emf | Format::Cgm | Format::Pdf | Format::Ps => {
+        Format::Svg | Format::Emf | Format::Cgm | Format::Pdf | Format::Ps | Format::Wmf => {
             let drawing = matrix
                 .to_drawing()
                 .map_err(|loss| Error::Projection { loss })?;
             drawing_to(&drawing, to)
         }
-        Format::Wmf => Err(Error::Unsupported { from: to, to }),
         Format::Png
         | Format::Dib
         | Format::Jpeg
@@ -1693,12 +2560,20 @@ fn matrix_to(matrix: &QrMatrix, to: Format) -> Result<(Vec<u8>, LossReport), Err
         | Format::Avif
         | Format::Jxl
         | Format::Heic
-        | Format::Psd => {
+        | Format::Psd
+        | Format::Pnm
+        | Format::Tga
+        | Format::Qoi
+        | Format::Dds => {
             let surface = matrix.to_surface().map_err(|loss| Error::Projection {
                 loss: lift_surface_loss(loss),
             })?;
             let surface = surface_from_legacy(surface);
-            surface_to(&surface, to)
+            let mut loss = LossReport::faithful();
+            let surface = apply_surface_options(surface, options, &mut loss)?;
+            let (output, target_loss) = surface_to(&surface, to)?;
+            loss.merge(target_loss);
+            Ok((output, loss))
         }
     }
 }
@@ -1752,7 +2627,7 @@ fn is_loss_code(code: &str) -> bool {
 mod tests {
     use super::*;
 
-    const FORMATS: [Format; 18] = [
+    const FORMATS: [Format; 22] = [
         Format::Svg,
         Format::Emf,
         Format::Cgm,
@@ -1770,10 +2645,14 @@ mod tests {
         Format::Jxl,
         Format::Heic,
         Format::Psd,
+        Format::Pnm,
+        Format::Tga,
+        Format::Qoi,
+        Format::Dds,
         Format::Qr,
     ];
 
-    const RASTERS: [Format; 11] = [
+    const RASTERS: [Format; 15] = [
         Format::Png,
         Format::Dib,
         Format::Jpeg,
@@ -1785,6 +2664,10 @@ mod tests {
         Format::Jxl,
         Format::Heic,
         Format::Psd,
+        Format::Pnm,
+        Format::Tga,
+        Format::Qoi,
+        Format::Dds,
     ];
 
     #[test]
@@ -1803,6 +2686,7 @@ mod tests {
                 Format::Cgm,
                 Format::Pdf,
                 Format::Ps,
+                Format::Wmf,
             ] {
                 assert!(supports(from, to), "{from} -> {to}");
             }
@@ -1817,28 +2701,25 @@ mod tests {
             Format::Cgm,
             Format::Pdf,
             Format::Ps,
+            Format::Wmf,
         ] {
             for to in FORMATS {
                 if from == to {
                     continue;
                 }
-                assert_eq!(
-                    supports(from, to),
-                    to != Format::Wmf,
-                    "{from} -> {to} (wmf has no writer)"
-                );
+                assert!(supports(from, to), "{from} -> {to}");
             }
         }
     }
 
     #[test]
-    fn wmf_is_source_only_and_reaches_every_other_format() {
+    fn wmf_reaches_and_is_reached_by_every_other_format() {
         assert!(Format::Wmf.is_vector());
         assert!(Format::Wmf.has_drawing_projection());
-        assert!(!Format::Wmf.has_writer());
+        assert!(Format::Wmf.has_writer());
         for from in FORMATS {
             if from != Format::Wmf {
-                assert!(!supports(from, Format::Wmf), "{from} -> wmf");
+                assert!(supports(from, Format::Wmf), "{from} -> wmf");
             }
         }
         for to in FORMATS {
@@ -1847,6 +2728,7 @@ mod tests {
             }
             assert!(supports(Format::Wmf, to), "wmf -> {to}");
         }
+        assert!(!supports(Format::Wmf, Format::Wmf));
     }
 
     #[test]
@@ -1863,15 +2745,13 @@ mod tests {
     #[test]
     fn qr_reaches_every_other_format_with_a_writer() {
         for to in FORMATS {
-            if to == Format::Qr || to == Format::Wmf {
+            if to == Format::Qr {
                 continue;
             }
             assert!(supports(Format::Qr, to), "qr -> {to}");
             assert!(supports(to, Format::Qr), "{to} -> qr");
         }
-        // WMF is source-only: the QR lane has no writer to target it.
-        assert!(!supports(Format::Qr, Format::Wmf));
-        assert!(supports(Format::Wmf, Format::Qr));
+        assert!(!supports(Format::Qr, Format::Qr));
     }
 
     #[test]
@@ -2068,5 +2948,247 @@ mod tests {
         let legacy = surface_to_legacy(&modern, &mut loss).expect("surface projects");
         assert!(loss.is_faithful(), "RGBA-8 bridge loss: {loss}");
         assert_eq!(surface_from_legacy(legacy), modern);
+    }
+
+    #[test]
+    fn convert_options_default_is_unset_and_valid() {
+        let options = ConvertOptions::default();
+        assert!(options.is_default());
+        assert_eq!(options.validate(), Ok(()));
+    }
+
+    #[test]
+    fn convert_options_serialize_round_trip_and_reject_unknown_fields() {
+        let options = ConvertOptions {
+            resize: Some(ResizeOptions {
+                width: Some(20),
+                height: None,
+                scale: None,
+                method: Some(ResizeMethod::Lanczos3),
+            }),
+            color: Some(ColorOptions {
+                intent: ColorIntent::Perceptual,
+                black_point_compensation: true,
+                target: Some("display-p3".into()),
+            }),
+            tracing: Some(TraceOptions {
+                preset: Some("auto-color".into()),
+                mode: Some("color".into()),
+                noise: Some(4),
+                ..TraceOptions::default()
+            }),
+            background: Some([255, 255, 255, 255]),
+        };
+        let json = serde_json::to_string(&options).expect("options serialize");
+        let parsed: ConvertOptions = serde_json::from_str(&json).expect("options parse");
+        assert_eq!(parsed, options);
+        assert_eq!(options.validate(), Ok(()));
+        let empty: ConvertOptions = serde_json::from_str("{}").expect("empty options parse");
+        assert!(empty.is_default());
+        assert!(serde_json::from_str::<ConvertOptions>(r#"{"bogus": 1}"#).is_err());
+        assert!(serde_json::from_str::<ResizeOptions>(r#"{"bogus": 1}"#).is_err());
+    }
+
+    #[test]
+    fn resize_options_resolve_scale_and_aspect_preserving_dimensions() {
+        let scaled = ResizeOptions {
+            scale: Some(1.5),
+            ..ResizeOptions::default()
+        };
+        assert_eq!(scaled.validate(), Ok(()));
+        assert_eq!(scaled.dimensions(10, 6), Ok((15, 9)));
+
+        let width = ResizeOptions {
+            width: Some(20),
+            ..ResizeOptions::default()
+        };
+        assert_eq!(width.validate(), Ok(()));
+        assert_eq!(width.dimensions(10, 6), Ok((20, 12)));
+
+        let height = ResizeOptions {
+            height: Some(3),
+            ..ResizeOptions::default()
+        };
+        assert_eq!(height.validate(), Ok(()));
+        assert_eq!(height.dimensions(10, 6), Ok((5, 3)));
+
+        let exact = ResizeOptions {
+            width: Some(4),
+            height: Some(5),
+            ..ResizeOptions::default()
+        };
+        assert_eq!(exact.validate(), Ok(()));
+        assert_eq!(exact.dimensions(10, 6), Ok((4, 5)));
+    }
+
+    #[test]
+    fn invalid_convert_options_report_invalid_option() {
+        for (options, expected) in [
+            (
+                ConvertOptions {
+                    resize: Some(ResizeOptions::default()),
+                    ..ConvertOptions::default()
+                },
+                "resize requires",
+            ),
+            (
+                ConvertOptions {
+                    resize: Some(ResizeOptions {
+                        width: Some(10),
+                        scale: Some(2.0),
+                        ..ResizeOptions::default()
+                    }),
+                    ..ConvertOptions::default()
+                },
+                "cannot be combined",
+            ),
+            (
+                ConvertOptions {
+                    resize: Some(ResizeOptions {
+                        scale: Some(0.0),
+                        ..ResizeOptions::default()
+                    }),
+                    ..ConvertOptions::default()
+                },
+                "finite positive",
+            ),
+            (
+                ConvertOptions {
+                    resize: Some(ResizeOptions {
+                        width: Some(0),
+                        ..ResizeOptions::default()
+                    }),
+                    ..ConvertOptions::default()
+                },
+                "non-zero",
+            ),
+            (
+                ConvertOptions {
+                    color: Some(ColorOptions {
+                        target: Some("not-a-profile".into()),
+                        ..ColorOptions::default()
+                    }),
+                    ..ConvertOptions::default()
+                },
+                "unknown colour target",
+            ),
+            (
+                ConvertOptions {
+                    tracing: Some(TraceOptions {
+                        preset: Some("not-a-preset".into()),
+                        ..TraceOptions::default()
+                    }),
+                    ..ConvertOptions::default()
+                },
+                "unknown tracing preset",
+            ),
+            (
+                ConvertOptions {
+                    tracing: Some(TraceOptions {
+                        mode: Some("not-a-mode".into()),
+                        ..TraceOptions::default()
+                    }),
+                    ..ConvertOptions::default()
+                },
+                "unknown tracing mode",
+            ),
+        ] {
+            let error = options
+                .validate()
+                .expect_err("invalid option must be refused");
+            assert!(
+                matches!(&error, Error::InvalidOption { detail } if detail.contains(expected)),
+                "expected {expected:?} in {error:?}"
+            );
+            let convert_error = convert_with_options(&[], Format::Svg, Format::Png, &options)
+                .expect_err("convert_with_options refuses invalid options before decoding");
+            assert_eq!(convert_error, error);
+        }
+    }
+
+    #[test]
+    fn tracing_presets_and_modes_parse_ids_and_display_names() {
+        use eikogram::{TracingMode, TracingPreset};
+        assert_eq!(parse_trace_preset("exact"), Some(TracingPreset::Exact));
+        assert_eq!(
+            parse_trace_preset("auto-color"),
+            Some(TracingPreset::AutoColor)
+        );
+        assert_eq!(
+            parse_trace_preset("Auto Color"),
+            Some(TracingPreset::AutoColor)
+        );
+        assert_eq!(
+            parse_trace_preset("High Fidelity Photo"),
+            Some(TracingPreset::HighFidelityPhoto)
+        );
+        assert_eq!(
+            parse_trace_preset("six-color"),
+            Some(TracingPreset::SixColors)
+        );
+        assert_eq!(
+            parse_trace_preset("black-and-white-logo"),
+            Some(TracingPreset::BlackAndWhiteLogo)
+        );
+        assert_eq!(
+            parse_trace_preset("flat-logo"),
+            Some(TracingPreset::FlatLogo)
+        );
+        assert_eq!(parse_trace_preset("nope"), None);
+
+        assert_eq!(parse_trace_mode("exact"), Some(TracingMode::Exact));
+        assert_eq!(
+            parse_trace_mode("black-and-white"),
+            Some(TracingMode::BlackAndWhite)
+        );
+        assert_eq!(parse_trace_mode("greyscale"), Some(TracingMode::Grayscale));
+        assert_eq!(parse_trace_mode("Color"), Some(TracingMode::Color));
+        assert_eq!(parse_trace_mode("nope"), None);
+    }
+
+    #[test]
+    fn tracing_options_map_preset_and_overrides() {
+        let mapping = TraceOptions {
+            preset: Some("six-colors".into()),
+            mode: Some("color".into()),
+            colors: Some(4),
+            noise: Some(2),
+            ignore_white: Some(true),
+            ..TraceOptions::default()
+        };
+        let options = mapping.to_tracing_options().expect("tracing options map");
+        let preset = eikogram::TracingOptions::preset(eikogram::TracingPreset::SixColors);
+        assert_eq!(options.mode, preset.mode);
+        assert_eq!(options.palette, preset.palette);
+        assert_eq!(options.colors, 4);
+        assert_eq!(options.noise, 2);
+        assert!(options.ignore_white);
+        assert_eq!(preset.colors, 6);
+
+        let exact = TraceOptions::default()
+            .to_tracing_options()
+            .expect("default tracing options map");
+        assert_eq!(exact, eikogram::TracingOptions::default());
+    }
+
+    #[test]
+    fn raster_codec_capabilities_cover_the_hub_codecs() {
+        for format in RASTERS {
+            if format == Format::Psd {
+                assert!(format.surface_caps().is_none());
+                continue;
+            }
+            let caps = format
+                .surface_caps()
+                .unwrap_or_else(|| panic!("{format} has codec caps"));
+            assert!(caps.read && caps.write, "{format} caps");
+            assert!(
+                eikopixel_caps::from_name(format.name()).is_some(),
+                "{format}"
+            );
+        }
+        assert!(Format::Svg.surface_caps().is_none());
+        assert!(Format::Wmf.surface_caps().is_none());
+        assert!(Format::Qr.surface_caps().is_none());
     }
 }

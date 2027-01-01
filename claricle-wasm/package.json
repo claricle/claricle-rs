@@ -29,6 +29,11 @@
     "tiff",
     "gif",
     "bmp",
+    "psd",
+    "pnm",
+    "tga",
+    "qoi",
+    "dds",
     "qr",
     "graphics"
   ],

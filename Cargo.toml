@@ -12,28 +12,32 @@ readme = "README.md"
 # (`eikogram::diagnostics`, formerly the standalone lens-core crate;
 # claricle/claricle#172), the rasterization lane, and the raster -> vector
 # tracing lane (`eikogram::tracing`, claricle/claricle#148). The
-# `gradients` feature is unified by eikogram-emf 0.1.1 (its EMF/WMF
+# `gradients` feature is unified by eikogram-emf 0.1.2 (its EMF/WMF
 # projections carry the gradient/opacity paint vocabulary), so every format
 # crate enables its own `gradients` feature to match.
-eikogram = { version = "0.1.4", features = ["raster", "diagnostics", "tracing"] }
-eikogram-svg = { version = "0.2.3", features = ["gradients"] }
+eikogram = { version = "0.1.8", features = ["raster", "diagnostics", "tracing"] }
+eikogram-svg = { version = "0.2.4", features = ["gradients"] }
 # Vector format models with an eikogram drawing projection (crates.io),
 # carrying their folded conformance lenses (`eikogram_pdf::conform`,
 # `eikogram_cgm::conform`, `eikogram_ps::conform`) composed by
 # claricle::conform (the SVG lens is `eikogram_svg::conform`, wired from
-# eikogram-svg 0.2.3).
-eikogram-emf = "0.1.1"
+# eikogram-svg 0.2.4). eikogram-emf 0.1.2 carries the WMF writer
+# (`eikogram::wmf::{drawing_to_wmf, write_wmf}`) as well as EMF/WMF playback.
+eikogram-emf = "0.1.2"
 eikogram-cgm = { version = "0.1.2", features = ["gradients"] }
-eikogram-pdf = { version = "0.1.2", features = ["gradients"] }
-eikogram-ps = { version = "0.1.6", features = ["gradients"] }
+eikogram-pdf = { version = "0.1.3", features = ["gradients"] }
+eikogram-ps = { version = "0.1.7", features = ["gradients"] }
 # Raster lane: the eikopixel pixel-surface super-model, the published PNG and
 # DIB format models, and the published raster codec crates (JPEG, WebP, TIFF,
-# GIF, BMP, AVIF, JPEG XL, HEIC) that implement the surface codec contract.
-# The codec crates and `eikopixel` 0.2.0 form the hub's raster lane;
-# `eikopixel-png` and `eikopixel-dib` (and `eikogram`/`eikomatrix-qr`) are
-# still on the `eikopixel` 0.1 line, so the 0.1 super-model is imported under
-# the `eikopixel-01` alias for those projections.
-eikopixel = "0.2.0"
+# GIF, BMP, AVIF, JPEG XL, HEIC, PSD, Netpbm, TGA, QOI, DDS) that implement
+# the surface codec contract. The codec crates and `eikopixel` 0.2.1 form the
+# hub's raster lane; `eikopixel-png` and `eikopixel-dib` (and
+# `eikogram`/`eikomatrix-qr`) are still on the `eikopixel` 0.1 line, so the
+# 0.1 super-model is imported under the `eikopixel-01` alias for those
+# projections. `eikopixel-cms` adds `SurfaceCmsExt` colour management,
+# `eikopixel-caps` the codec capability matrix and `eikopixel::resample` the
+# high-quality resampler used by `ConvertOptions`.
+eikopixel = "0.2.1"
 eikopixel-01 = { package = "eikopixel", version = "0.1.1" }
 eikopixel-png = "0.2.0"
 eikopixel-dib = "0.1.0"
@@ -49,6 +53,14 @@ eikopixel-heic = "0.1.0"
 # eikopixel projection (default `eikopixel` feature): PsdDocument::parse,
 # merged_surface() / FromSurface for the raster lane.
 eikopixel-psd = "0.1.0"
+# The Netpbm (PBM/PGM/PPM/PAM/PFM), TGA, QOI and DDS raster codec crates
+# (decoding to and encoding from `eikopixel` 0.2 `Surface`).
+eikopixel-pnm = "0.1.0"
+eikopixel-tga = "0.1.0"
+eikopixel-qoi = "0.1.0"
+eikopixel-dds = "0.1.0"
+eikopixel-cms = "0.1.0"
+eikopixel-caps = "0.1.0"
 # The QR lane: the eikomatrix matrix-symbol super-model and the QR format
 # model that implements its ToMatrix / FromMatrix traits and the eikogram
 # (ToDrawing / FromDrawing) and eikopixel (ToSurface / FromSurface)
