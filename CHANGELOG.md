@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- C2PA-compatible manifest lane (claricle/claricle#207): embed_c2pa(bytes,
+  format, C2paManifest) and validate_c2pa(bytes, format) write and verify a
+  deterministic JUMBF manifest store (c2pa/c2ma/c2as/c2cl/c2cs, CBOR
+  assertions c2pa.actions.v2, c2pa.hash.data and claricle.receipt) for PNG
+  (caBX chunk hard binding), JPEG (APP11 JPEG XT hard binding) and PDF
+  (Base64 soft-binding comment before startxref). Binds an optional
+  conversion receipt by SHA-256, records converted/transcoded/repackaged/
+  created actions and tool info, verifies claim assertion hashes and the
+  asset SHA-256, and reports tampering as Error::C2paHashMismatch. Unsigned
+  claim signature (no COSE/cert chain); new Error variants
+  C2paUnsupportedFormat, NoC2paManifest, C2paMalformed and C2paHashMismatch
+  mapped in the MCP and wasm error surfaces; sha2 added as a direct
+  dependency (already transitively locked).
+
 - PSD/PSB raster format in the hub: Format::Psd through eikopixel-psd 0.1.0
   (default eikopixel feature). Decode parses the PSD/PSB document and
   projects its stored merged composite (PsdDocument::merged_surface; loud

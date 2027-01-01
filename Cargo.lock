@@ -298,6 +298,7 @@ dependencies = [
  "eikopixel-webp",
  "serde",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

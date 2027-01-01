@@ -289,6 +289,12 @@ impl ToolError {
             ToolError::Hub(claricle::Error::NoConformLens { .. }) => "no_conform_lens",
             ToolError::Hub(claricle::Error::UnknownProfile { .. }) => "unknown_profile",
             ToolError::Hub(claricle::Error::NoRepair { .. }) => "no_repair",
+            ToolError::Hub(claricle::Error::C2paUnsupportedFormat { .. }) => {
+                "c2pa_unsupported_format"
+            }
+            ToolError::Hub(claricle::Error::NoC2paManifest { .. }) => "no_c2pa_manifest",
+            ToolError::Hub(claricle::Error::C2paMalformed { .. }) => "c2pa_malformed",
+            ToolError::Hub(claricle::Error::C2paHashMismatch { .. }) => "c2pa_hash_mismatch",
             ToolError::InvalidFormat { .. } => "invalid_format",
             ToolError::InvalidBase64 { .. } => "invalid_base64",
             ToolError::Internal { .. } => "internal",
@@ -298,7 +304,8 @@ impl ToolError {
     /// The JSON error `class`, matching the claricle-ffi/wasm error-body
     /// classes: `UnsupportedConversion`, `DecodeError`, `ProjectionError`,
     /// `SerializeError`, `NoConformLens`, `UnknownProfile`, `NoRepair`,
-    /// `ArgumentError` or `InternalError`.
+    /// `C2paUnsupportedFormat`, `NoC2paManifest`, `C2paMalformed`,
+    /// `C2paHashMismatch`, `ArgumentError` or `InternalError`.
     #[must_use]
     pub fn class_name(&self) -> &'static str {
         match self {
@@ -309,6 +316,12 @@ impl ToolError {
             ToolError::Hub(claricle::Error::NoConformLens { .. }) => "NoConformLens",
             ToolError::Hub(claricle::Error::UnknownProfile { .. }) => "UnknownProfile",
             ToolError::Hub(claricle::Error::NoRepair { .. }) => "NoRepair",
+            ToolError::Hub(claricle::Error::C2paUnsupportedFormat { .. }) => {
+                "C2paUnsupportedFormat"
+            }
+            ToolError::Hub(claricle::Error::NoC2paManifest { .. }) => "NoC2paManifest",
+            ToolError::Hub(claricle::Error::C2paMalformed { .. }) => "C2paMalformed",
+            ToolError::Hub(claricle::Error::C2paHashMismatch { .. }) => "C2paHashMismatch",
             ToolError::InvalidFormat { .. } => "ArgumentError",
             ToolError::InvalidBase64 { .. } => "ArgumentError",
             ToolError::Internal { .. } => "InternalError",
@@ -350,6 +363,25 @@ impl ToolError {
             }
             ToolError::Hub(claricle::Error::NoRepair { format }) => {
                 body.insert("format".into(), format.name().into());
+            }
+            ToolError::Hub(claricle::Error::C2paUnsupportedFormat { format }) => {
+                body.insert("format".into(), format.name().into());
+            }
+            ToolError::Hub(claricle::Error::NoC2paManifest { format }) => {
+                body.insert("format".into(), format.name().into());
+            }
+            ToolError::Hub(claricle::Error::C2paMalformed { format, detail }) => {
+                body.insert("format".into(), format.name().into());
+                body.insert("detail".into(), detail.clone().into());
+            }
+            ToolError::Hub(claricle::Error::C2paHashMismatch {
+                format,
+                expected,
+                actual,
+            }) => {
+                body.insert("format".into(), format.name().into());
+                body.insert("expected".into(), expected.clone().into());
+                body.insert("actual".into(), actual.clone().into());
             }
             ToolError::InvalidFormat { input } => {
                 body.insert("input".into(), input.clone().into());
