@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- EMF conformance in the hub: Format::Emf now runs the claricle EMF lens
+  (profiles emf, emf-strict, emf-tolerant) with 23 requirement ids covering
+  header fields, record framing, EOF, trailing/unframed bytes, parse
+  recovery and bounds limits, returning diagnostics-v1 reports; MCP and
+  wasm conform surfaces include the EMF profiles.
+
+### Added
+
 - PNG conformance in the hub: Format::Png now runs the claricle PNG lens
   (profiles png, png-1.2, png1; report id png-1.2) with 80 requirement ids
   covering signature, IHDR/PLTE/IDAT/IEND/tRNS/APNG chunk ordering, fields,
