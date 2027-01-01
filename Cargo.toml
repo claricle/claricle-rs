@@ -45,6 +45,10 @@ eikopixel-bmp = "0.1.0"
 eikopixel-avif = "0.1.0"
 eikopixel-jxl = "0.1.0"
 eikopixel-heic = "0.1.0"
+# The PSD/PSB raster format model: lossless PSD/PSB reader/writer with the
+# eikopixel projection (default `eikopixel` feature): PsdDocument::parse,
+# merged_surface() / FromSurface for the raster lane.
+eikopixel-psd = "0.1.0"
 # The QR lane: the eikomatrix matrix-symbol super-model and the QR format
 # model that implements its ToMatrix / FromMatrix traits and the eikogram
 # (ToDrawing / FromDrawing) and eikopixel (ToSurface / FromSurface)

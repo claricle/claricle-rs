@@ -333,7 +333,7 @@ fn claricle_formats_lists_formats_and_the_supports_matrix() {
         names,
         [
             "svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif",
-            "bmp", "avif", "jxl", "heic", "qr"
+            "bmp", "avif", "jxl", "heic", "psd", "qr"
         ]
     );
     let matrix = &body["conversion_matrix"];
@@ -366,6 +366,15 @@ fn claricle_formats_lists_formats_and_the_supports_matrix() {
     assert_eq!(matrix["avif"]["avif"], false);
     assert_eq!(matrix["jxl"]["wmf"], false);
     assert_eq!(matrix["heic"]["wmf"], false);
+    assert_eq!(matrix["psd"]["png"], true);
+    assert_eq!(matrix["png"]["psd"], true);
+    assert_eq!(matrix["psd"]["svg"], true);
+    assert_eq!(matrix["svg"]["psd"], true);
+    assert_eq!(matrix["psd"]["qr"], true);
+    assert_eq!(matrix["qr"]["psd"], true);
+    assert_eq!(matrix["psd"]["psd"], false);
+    assert_eq!(matrix["psd"]["wmf"], false);
+    assert_eq!(matrix["wmf"]["psd"], true);
     let jpeg = formats
         .iter()
         .find(|format| format["name"] == "jpeg")
@@ -378,7 +387,7 @@ fn claricle_formats_lists_formats_and_the_supports_matrix() {
         .expect("png is listed");
     assert_eq!(png["kind"], "raster");
     assert_eq!(png["conform_lens"], true);
-    for name in ["avif", "jxl", "heic"] {
+    for name in ["avif", "jxl", "heic", "psd"] {
         let format = formats
             .iter()
             .find(|format| format["name"] == name)
@@ -428,6 +437,18 @@ fn claricle_supports_reports_pairs_and_rejects_unknown_formats() {
     assert_eq!(result["structuredContent"]["supported"], true);
 
     let result = tool_call_result("claricle_supports", json!({"from": "svg", "to": "wmf"}));
+    assert_eq!(result["structuredContent"]["supported"], false);
+
+    let result = tool_call_result("claricle_supports", json!({"from": "psd", "to": "png"}));
+    assert_eq!(result["structuredContent"]["supported"], true);
+
+    let result = tool_call_result("claricle_supports", json!({"from": "svg", "to": "psd"}));
+    assert_eq!(result["structuredContent"]["supported"], true);
+
+    let result = tool_call_result("claricle_supports", json!({"from": "psd", "to": "psd"}));
+    assert_eq!(result["structuredContent"]["supported"], false);
+
+    let result = tool_call_result("claricle_supports", json!({"from": "psd", "to": "wmf"}));
     assert_eq!(result["structuredContent"]["supported"], false);
 }
 

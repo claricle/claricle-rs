@@ -293,6 +293,7 @@ dependencies = [
  "eikopixel-jpeg",
  "eikopixel-jxl",
  "eikopixel-png",
+ "eikopixel-psd",
  "eikopixel-tiff",
  "eikopixel-webp",
  "serde",
@@ -580,6 +581,19 @@ checksum = "03461a6c69040f599ee5bc414f6f4fbd4a941813f34d5e9a7e40732c51a300bb"
 dependencies = [
  "eikopixel 0.1.1",
  "libz-sys",
+]
+
+[[package]]
+name = "eikopixel-psd"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "77805e8bee93e81a695aa4b4d97c05ea14d849883ba5642d50af9a2cf5083244"
+dependencies = [
+ "eikopixel 0.2.0",
+ "encoding_rs",
+ "flate2",
+ "rayon",
+ "thiserror",
 ]
 
 [[package]]

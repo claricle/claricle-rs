@@ -9,7 +9,7 @@
 // selection through convertPage, the
 // raster -> vector tracing lane, the QR lane, the conformance lenses
 // (PDF/CGM/PostScript/SVG/PNG/EMF), the loss-report shape and the structured error mapping. Every supported pair in
-// the 17x17 matrix is converted (either bytes + loss or a loud projection
+// the 18x18 matrix is converted (either bytes + loss or a loud projection
 // refusal).
 //
 // Prints one PASS/FAIL line per check and exits non-zero when any check
@@ -330,6 +330,7 @@ try {
   const avif = convert(png, "png", "avif").bytes;
   const jxl = convert(png, "png", "jxl").bytes;
   const heic = convert(png, "png", "heic").bytes;
+  const psd = convert(png, "png", "psd").bytes;
   const pdf = convert(cgm, "cgm", "pdf").bytes;
   fixture = {
     svg,
@@ -348,6 +349,7 @@ try {
     avif,
     jxl,
     heic,
+    psd,
     qr: QR_PNG,
   };
   record(
@@ -387,6 +389,7 @@ check("formats returns the hub formats in canonical order", () => {
     "avif",
     "jxl",
     "heic",
+    "psd",
     "qr",
   ];
   must(
@@ -396,7 +399,7 @@ check("formats returns the hub formats in canonical order", () => {
   return got.join(",");
 });
 
-check("supports answers the full 17x17 matrix", () => {
+check("supports answers the full 18x18 matrix", () => {
   const names = formats();
   let supported = 0;
   let unsupported = 0;
@@ -409,8 +412,8 @@ check("supports answers the full 17x17 matrix", () => {
       else unsupported += 1;
     }
   }
-  must(supported === 256, `expected 256 supported pairs, got ${supported}`);
-  must(unsupported === 33, `expected 33 unsupported pairs, got ${unsupported}`);
+  must(supported === 289, `expected 289 supported pairs, got ${supported}`);
+  must(unsupported === 35, `expected 35 unsupported pairs, got ${unsupported}`);
   must(supports("SVG", " PNG ") === true, "format names must match case-insensitively");
   must(supports("png", "svg") === true, "raster -> vector tracing must be wired");
   must(supports("png", "dib") === true, "png -> dib must be wired");
@@ -430,6 +433,14 @@ check("supports answers the full 17x17 matrix", () => {
   must(supports("avif", "avif") === false, "same-format avif must be unsupported");
   must(supports("jxl", "wmf") === false, "jxl -> wmf must be unsupported");
   must(supports("heic", "wmf") === false, "heic -> wmf must be unsupported");
+  must(supports("psd", "png") === true, "psd -> png must be wired");
+  must(supports("png", "psd") === true, "png -> psd must be wired");
+  must(supports("psd", "svg") === true, "psd -> svg tracing must be wired");
+  must(supports("svg", "psd") === true, "svg -> psd rasterization must be wired");
+  must(supports("psd", "qr") === true, "psd -> qr must be wired");
+  must(supports("qr", "psd") === true, "qr -> psd must be wired");
+  must(supports("psd", "psd") === false, "same-format psd must be unsupported");
+  must(supports("psd", "wmf") === false, "psd -> wmf must be unsupported");
   must(supports("wmf", "svg") === true, "wmf -> svg must be wired");
   must(supports("svg", "wmf") === false, "wmf must be source-only (no WMF writer)");
   return `${supported} supported, ${unsupported} unsupported`;
@@ -1117,7 +1128,7 @@ check("repair on malformed SVG throws DecodeError", () => {
 });
 
 // ---------------------------------------------------------------------------
-// The full 17x17 conversion matrix: every supported pair must either convert
+// The full 18x18 conversion matrix: every supported pair must either convert
 // (bytes + loss report) or refuse loudly (Error::Projection with a loud
 // loss); every same-format pair and every pair targeting the source-only wmf
 // must answer UnsupportedConversion.

@@ -15,7 +15,7 @@ use serde_json::{json, Map, Value};
 
 /// The hub's formats in canonical order (the order [`claricle_formats`]
 /// answers in).
-pub const FORMATS: [Format; 17] = [
+pub const FORMATS: [Format; 18] = [
     Format::Svg,
     Format::Emf,
     Format::Cgm,
@@ -32,20 +32,22 @@ pub const FORMATS: [Format; 17] = [
     Format::Avif,
     Format::Jxl,
     Format::Heic,
+    Format::Psd,
     Format::Qr,
 ];
 
 /// The hub's format names in canonical order: `["svg", "emf", "cgm", "pdf",
 /// "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff", "gif", "bmp", "avif",
-/// "jxl", "heic", "qr"]`.
+/// "jxl", "heic", "psd", "qr"]`.
 #[must_use]
 pub fn format_names() -> Vec<&'static str> {
     FORMATS.iter().map(|format| format.name()).collect()
 }
 
 /// Resolves a format name (`svg`, `emf`, `cgm`, `pdf`, `ps`, `wmf`, `png`,
-/// `dib`, `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`, `heic`, `qr`)
-/// to its hub [`Format`]. Matching ignores surrounding whitespace and case.
+/// `dib`, `jpeg`, `webp`, `tiff`, `gif`, `bmp`, `avif`, `jxl`, `heic`, `psd`,
+/// `qr`) to its hub [`Format`]. Matching ignores surrounding whitespace and
+/// case.
 ///
 /// # Errors
 ///
@@ -117,7 +119,7 @@ pub fn definitions() -> Vec<Tool> {
             name: "claricle_formats",
             description:
                 "List the claricle hub's formats (svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, \
-                          webp, tiff, gif, bmp, avif, jxl, heic, qr) \
+                          webp, tiff, gif, bmp, avif, jxl, heic, psd, qr) \
                           and the supported conversion matrix: for each source format, which \
                           target formats the hub converts it to.",
             input_schema: json!({
@@ -135,11 +137,11 @@ pub fn definitions() -> Vec<Tool> {
                 "properties": {
                     "from": {
                         "type": "string",
-                        "description": "Source format name: svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, webp, tiff, gif, bmp, avif, jxl, heic or qr (case-insensitive)."
+                        "description": "Source format name: svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, webp, tiff, gif, bmp, avif, jxl, heic, psd or qr (case-insensitive)."
                     },
                     "to": {
                         "type": "string",
-                        "description": "Target format name: svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, webp, tiff, gif, bmp, avif, jxl, heic or qr (case-insensitive)."
+                        "description": "Target format name: svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, webp, tiff, gif, bmp, avif, jxl, heic, psd or qr (case-insensitive)."
                     }
                 },
                 "required": ["from", "to"],
@@ -164,11 +166,11 @@ pub fn definitions() -> Vec<Tool> {
                     },
                     "from": {
                         "type": "string",
-                        "description": "Source format name: svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, webp, tiff, gif, bmp, avif, jxl, heic or qr (case-insensitive)."
+                        "description": "Source format name: svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, webp, tiff, gif, bmp, avif, jxl, heic, psd or qr (case-insensitive)."
                     },
                     "to": {
                         "type": "string",
-                        "description": "Target format name: svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, webp, tiff, gif, bmp, avif, jxl, heic or qr (case-insensitive)."
+                        "description": "Target format name: svg, emf, cgm, pdf, ps, wmf, png, dib, jpeg, webp, tiff, gif, bmp, avif, jxl, heic, psd or qr (case-insensitive)."
                     },
                     "page": {
                         "type": "integer",
@@ -202,7 +204,7 @@ pub fn definitions() -> Vec<Tool> {
                     },
                     "format": {
                         "type": "string",
-                        "description": "Format name: pdf, cgm, ps, svg, emf, wmf, png, dib, jpeg, webp, tiff, gif, bmp, avif, jxl, heic or qr (case-insensitive)."
+                        "description": "Format name: pdf, cgm, ps, svg, emf, wmf, png, dib, jpeg, webp, tiff, gif, bmp, avif, jxl, heic, psd or qr (case-insensitive)."
                     },
                     "profile": {
                         "type": "string",
@@ -627,7 +629,7 @@ mod tests {
             format_names(),
             [
                 "svg", "emf", "cgm", "pdf", "ps", "wmf", "png", "dib", "jpeg", "webp", "tiff",
-                "gif", "bmp", "avif", "jxl", "heic", "qr"
+                "gif", "bmp", "avif", "jxl", "heic", "psd", "qr"
             ]
         );
         assert_eq!(
@@ -649,6 +651,7 @@ mod tests {
             parse_format("Heic").expect("case-insensitive"),
             Format::Heic
         );
+        assert_eq!(parse_format("PSD").expect("case-insensitive"), Format::Psd);
         let error = parse_format("webpx").expect_err("webpx is not a hub format");
         assert_eq!(error.kind(), "invalid_format");
         assert_eq!(error.class_name(), "ArgumentError");
@@ -689,6 +692,15 @@ mod tests {
         assert_eq!(matrix["avif"]["avif"], false);
         assert_eq!(matrix["jxl"]["wmf"], false);
         assert_eq!(matrix["heic"]["wmf"], false);
+        assert_eq!(matrix["psd"]["png"], true);
+        assert_eq!(matrix["png"]["psd"], true);
+        assert_eq!(matrix["psd"]["svg"], true);
+        assert_eq!(matrix["svg"]["psd"], true);
+        assert_eq!(matrix["psd"]["qr"], true);
+        assert_eq!(matrix["qr"]["psd"], true);
+        assert_eq!(matrix["psd"]["psd"], false);
+        assert_eq!(matrix["psd"]["wmf"], false);
+        assert_eq!(matrix["wmf"]["psd"], true);
         let names: Vec<&str> = payload["formats"]
             .as_array()
             .expect("formats is an array")
@@ -750,7 +762,7 @@ mod tests {
             .expect("bmp is listed");
         assert_eq!(bmp["kind"], "raster");
         assert_eq!(bmp["conform_lens"], false);
-        for name in ["avif", "jxl", "heic"] {
+        for name in ["avif", "jxl", "heic", "psd"] {
             let format = formats
                 .iter()
                 .find(|format| format["name"] == name)

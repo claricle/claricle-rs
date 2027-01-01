@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- PSD/PSB raster format in the hub: Format::Psd through eikopixel-psd 0.1.0
+  (default eikopixel feature). Decode parses the PSD/PSB document and
+  projects its stored merged composite (PsdDocument::merged_surface; loud
+  layers_flattened / layer_effects_dropped / no_real_merged_data and the
+  crate's bit-depth/colour/alpha loss codes); encode writes a flattened
+  PSD/PSB from the surface (eikopixel::FromSurface for PsdDocument). PSD
+  joins every raster/vector/matrix lane: PSD -> raster, raster -> PSD,
+  PSD -> vector tracing, vector -> PSD rasterization and QR <-> PSD; PSD -> PSD
+  and PSD -> WMF stay unsupported. Hub matrix is now 18 formats / 324 ordered
+  pairs (289 supported, 35 unsupported) with MCP and wasm surfaces updated.
+
 - Multi-page PDF source selection: convert_page(bytes, from, to, page) selects
   a zero-based PDF page through eikogram-pdf page_to_drawing and composes the
   existing vector/raster/QR target lanes; out-of-range pages return

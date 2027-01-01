@@ -394,7 +394,13 @@ fn invalid_utf8_and_non_svg_roots_answer_decode() {
 
 #[test]
 fn non_svg_formats_answer_no_repair() {
-    for format in [Format::Pdf, Format::Png, Format::Emf, Format::Qr] {
+    for format in [
+        Format::Pdf,
+        Format::Png,
+        Format::Emf,
+        Format::Psd,
+        Format::Qr,
+    ] {
         let error = repair(b"whatever bytes", format).expect_err("repair is SVG-only");
         assert_eq!(error, Error::NoRepair { format });
         assert!(error.to_string().contains("not supported for repair"));
