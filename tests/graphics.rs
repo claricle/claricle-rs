@@ -382,3 +382,41 @@ fn rasterize_and_pdf_render_tspan_text_with_styled_font_fallback() {
     assert!(pdf.windows(10).any(|window| window == b"/FontFile2"));
     assert!(!loss.to_string().contains("font-missing"), "{loss}");
 }
+
+#[test]
+fn rasterize_svg_skips_opacity_zero_hotspot_polygons() {
+    // SRL EXPRESS-G SVGs carry invisible hotspot overlays with
+    // style="opacity: 0; fill: ...; fill-opacity: 0.3; stroke: ...", which
+    // used to fail faithful rasterization with a paint-opacity loss.
+    let source = concat!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"360\" height=\"190\" ",
+        "viewBox=\"0 0 360 190\">",
+        "<rect width=\"360\" height=\"190\" fill=\"#ffffff\"/>",
+        "<polygon points=\"10,10 50,10 50,50 10,50\" ",
+        "style=\"opacity: 0; fill: rgb(33, 128, 255); fill-opacity: 0.3; ",
+        "stroke: rgb(0, 128, 255); stroke-width: 1;\"/>",
+        "<rect x=\"100\" y=\"10\" width=\"20\" height=\"20\" fill=\"#ff0000\"/>",
+        "</svg>"
+    );
+    let (png, loss) =
+        rasterize_svg(source.as_bytes(), &SvgRasterOptions::new()).expect("hotspot SVG rasterizes");
+    assert!(loss.is_faithful(), "{loss}");
+    assert_eq!(raster_pixel(&png, 20, 20), [255, 255, 255, 255]);
+    assert_eq!(raster_pixel(&png, 110, 20), [255, 0, 0, 255]);
+}
+
+#[test]
+fn rasterize_svg_honours_evenodd_fill_rule() {
+    let source = concat!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\">",
+        "<rect width=\"100\" height=\"100\" fill=\"#ffffff\"/>",
+        "<path d=\"M10 10 H90 V90 H10 Z M30 30 H70 V70 H30 Z\" ",
+        "style=\"fill:#000000;fill-rule:evenodd\"/>",
+        "</svg>"
+    );
+    let (png, loss) =
+        rasterize_svg(source.as_bytes(), &SvgRasterOptions::new()).expect("even-odd SVG");
+    assert!(loss.is_faithful(), "{loss}");
+    assert_eq!(raster_pixel(&png, 20, 20), [0, 0, 0, 255]);
+    assert_eq!(raster_pixel(&png, 50, 50), [255, 255, 255, 255]);
+}
