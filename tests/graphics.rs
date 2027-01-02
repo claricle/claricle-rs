@@ -210,3 +210,88 @@ fn image_metrics_reads_raster_headers_and_reports_unsupported() {
     let error = image_metrics(b"not an image at all").expect_err("unknown");
     assert!(matches!(error, Error::Image { .. }));
 }
+
+fn raster_pixel(png: &[u8], x: u32, y: u32) -> [u8; 4] {
+    let (pnm, _) = convert(png, Format::Png, Format::Pnm).expect("PNG -> PNM");
+    assert_eq!(&pnm[..2], b"P7", "PNG with alpha encodes as PAM");
+    let mut position = 0usize;
+    let (mut width, mut height, mut depth, mut maxval) = (0usize, 0usize, 0usize, 0u32);
+    loop {
+        let end = pnm[position..]
+            .iter()
+            .position(|&byte| byte == b'\n')
+            .expect("PAM header newline")
+            + position;
+        let line = std::str::from_utf8(&pnm[position..end])
+            .expect("ASCII PAM header")
+            .trim();
+        position = end + 1;
+        if line == "ENDHDR" {
+            break;
+        }
+        if let Some(value) = line.strip_prefix("WIDTH ") {
+            width = value.parse().expect("PAM width");
+        } else if let Some(value) = line.strip_prefix("HEIGHT ") {
+            height = value.parse().expect("PAM height");
+        } else if let Some(value) = line.strip_prefix("DEPTH ") {
+            depth = value.parse().expect("PAM depth");
+        } else if let Some(value) = line.strip_prefix("MAXVAL ") {
+            maxval = value.parse().expect("PAM maxval");
+        }
+    }
+    assert_eq!(maxval, 255);
+    assert!(x < width as u32 && y < height as u32, "pixel in bounds");
+    let index = position + (y as usize * width + x as usize) * depth;
+    match depth {
+        4 => [pnm[index], pnm[index + 1], pnm[index + 2], pnm[index + 3]],
+        3 => [pnm[index], pnm[index + 1], pnm[index + 2], 255],
+        other => panic!("unexpected PAM depth {other}"),
+    }
+}
+
+#[test]
+fn rasterize_svg_applies_viewbox_scaling_and_physical_root_units() {
+    let source = concat!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100mm\" height=\"100mm\" ",
+        "viewBox=\"0 0 667 667\">",
+        "<rect width=\"667\" height=\"667\" fill=\"#01a9aa\"/>",
+        "<path d=\"M183.55,413.03h-51.13v-164.75h51.13v164.75Z\" fill=\"#ffffff\"/>",
+        "</svg>"
+    );
+    let (png, loss) =
+        rasterize_svg(source.as_bytes(), &SvgRasterOptions::new()).expect("rasterizes");
+    assert!(loss.is_faithful());
+    let metrics = image_metrics(&png).expect("PNG metrics");
+    assert_eq!((metrics.width, metrics.height), (378, 378));
+    assert_eq!(raster_pixel(&png, 90, 187), [255, 255, 255, 255]);
+    assert_eq!(raster_pixel(&png, 5, 5), [1, 169, 170, 255]);
+    assert_eq!(raster_pixel(&png, 370, 370), [1, 169, 170, 255]);
+}
+
+#[test]
+fn rasterize_svg_expands_three_digit_hex_in_inline_style() {
+    let source = concat!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" height=\"10\">",
+        "<rect x=\"0\" y=\"0\" width=\"10\" height=\"10\" style=\"fill:#fff;\"/>",
+        "</svg>"
+    );
+    let (png, _) = rasterize_svg(source.as_bytes(), &SvgRasterOptions::new()).expect("rasterizes");
+    assert_eq!(raster_pixel(&png, 5, 5), [255, 255, 255, 255]);
+}
+
+#[test]
+fn rasterize_svg_flattens_smooth_cubic_oval() {
+    let source = concat!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"130\" height=\"110\">",
+        "<path d=\"M50 50c0,27.42,13.09,44.95,33.84,44.95s33.59-17.54,33.59-44.46",
+        "-13.09-45.2-33.84-45.2-33.59,17.54-33.59,44.71Z\" fill=\"#000000\"/>",
+        "</svg>"
+    );
+    let (png, _) = rasterize_svg(source.as_bytes(), &SvgRasterOptions::new()).expect("rasterizes");
+    assert_eq!(raster_pixel(&png, 84, 50), [0, 0, 0, 255]);
+    assert_eq!(raster_pixel(&png, 84, 25), [0, 0, 0, 255]);
+    assert_eq!(raster_pixel(&png, 84, 75), [0, 0, 0, 255]);
+    assert_eq!(raster_pixel(&png, 65, 50), [0, 0, 0, 255]);
+    assert_eq!(raster_pixel(&png, 103, 50), [0, 0, 0, 255]);
+    assert_eq!(raster_pixel(&png, 10, 10), [0, 0, 0, 0]);
+}
