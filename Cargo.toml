@@ -1,6 +1,6 @@
 [package]
 name = "claricle"
-version = "0.4.14"
+version = "0.4.15"
 edition = "2021"
 license = "BSD-2-Clause"
 repository = "https://github.com/claricle/claricle-rs"
