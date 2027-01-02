@@ -295,3 +295,37 @@ fn rasterize_svg_flattens_smooth_cubic_oval() {
     assert_eq!(raster_pixel(&png, 103, 50), [0, 0, 0, 255]);
     assert_eq!(raster_pixel(&png, 10, 10), [0, 0, 0, 0]);
 }
+
+#[test]
+fn svg_to_pdf_embeds_font_selected_by_inline_style() {
+    let font = [
+        "/System/Library/Fonts/Supplemental/Times New Roman.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ]
+    .iter()
+    .find_map(|path| std::fs::read(path).ok());
+    let Some(font) = font else {
+        return;
+    };
+    let family = if std::path::Path::new("/System/Library/Fonts/Supplemental/Times New Roman.ttf")
+        .exists()
+    {
+        "Times New Roman"
+    } else {
+        "DejaVu Sans"
+    };
+    let fonts: Arc<[Vec<u8>]> = Arc::from(vec![font]);
+    let svg = format!(
+        concat!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"50\">",
+            "<text x=\"100\" y=\"30\" style=\"font-family:{};font-size:20;font-weight:bold;",
+            "text-anchor:middle;fill:#000000\">Styled 123</text></svg>"
+        ),
+        family
+    );
+    let (pdf, loss) = svg_to_pdf(svg.as_bytes(), fonts).expect("styled SVG text -> PDF");
+    assert!(pdf.starts_with(b"%PDF-"));
+    assert!(pdf.windows(10).any(|window| window == b"/ToUnicode"));
+    assert!(pdf.windows(10).any(|window| window == b"/FontFile2"));
+    assert!(!loss.to_string().contains("font-missing"), "{loss}");
+}
