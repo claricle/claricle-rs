@@ -294,6 +294,7 @@ impl WasmError {
             WasmError::Hub(claricle::Error::NoConformLens { .. }) => "no_conform_lens",
             WasmError::Hub(claricle::Error::UnknownProfile { .. }) => "unknown_profile",
             WasmError::Hub(claricle::Error::NoRepair { .. }) => "no_repair",
+            WasmError::Hub(claricle::Error::Image { .. }) => "image",
             WasmError::Hub(claricle::Error::C2paUnsupportedFormat { .. }) => {
                 "c2pa_unsupported_format"
             }
@@ -320,6 +321,7 @@ impl WasmError {
             WasmError::Hub(claricle::Error::NoConformLens { .. }) => "NoConformLens",
             WasmError::Hub(claricle::Error::UnknownProfile { .. }) => "UnknownProfile",
             WasmError::Hub(claricle::Error::NoRepair { .. }) => "NoRepair",
+            WasmError::Hub(claricle::Error::Image { .. }) => "ImageError",
             WasmError::Hub(claricle::Error::C2paUnsupportedFormat { .. }) => {
                 "C2paUnsupportedFormat"
             }
@@ -371,6 +373,9 @@ impl WasmError {
             }
             WasmError::Hub(claricle::Error::NoRepair { format }) => {
                 body.insert("format".into(), format.name().into());
+            }
+            WasmError::Hub(claricle::Error::Image { detail }) => {
+                body.insert("detail".into(), detail.clone().into());
             }
             WasmError::Hub(claricle::Error::C2paUnsupportedFormat { format }) => {
                 body.insert("format".into(), format.name().into());
