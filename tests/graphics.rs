@@ -329,3 +329,56 @@ fn svg_to_pdf_embeds_font_selected_by_inline_style() {
     assert!(pdf.windows(10).any(|window| window == b"/FontFile2"));
     assert!(!loss.to_string().contains("font-missing"), "{loss}");
 }
+
+#[test]
+fn rasterize_and_pdf_render_tspan_text_with_styled_font_fallback() {
+    let font_paths = [
+        (
+            "/System/Library/Fonts/Supplemental/Times New Roman.ttf",
+            "Times New Roman",
+        ),
+        (
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "DejaVu Sans",
+        ),
+    ];
+    let Some((font, family)) = font_paths
+        .iter()
+        .find_map(|(path, family)| std::fs::read(path).ok().map(|bytes| (bytes, *family)))
+    else {
+        return;
+    };
+    let fonts: Arc<[Vec<u8>]> = Arc::from(vec![font]);
+    let svg = format!(
+        concat!(
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"200\" height=\"50\">",
+            "<rect width=\"200\" height=\"50\" fill=\"#ffffff\"/>",
+            "<text transform=\"translate(10 30)\" style=\"font-size:20px;\">",
+            "<tspan x=\"0\" y=\"0\" style=\"font-family:NoSuchFamily, '{}';\">Ab</tspan>",
+            "<tspan x=\"22\" y=\"0\" style=\"font-family:'{}';font-style:italic;\">cd</tspan>",
+            "</text></svg>"
+        ),
+        family, family
+    );
+    let options = SvgRasterOptions::new().with_fonts(Arc::clone(&fonts));
+    let (png, loss) = rasterize_svg(svg.as_bytes(), &options).expect("tspan text rasterizes");
+    assert!(loss.is_faithful(), "{loss}");
+    let metrics = image_metrics(&png).expect("PNG metrics");
+    assert_eq!((metrics.width, metrics.height), (200, 50));
+    let mut inked = false;
+    for x in 0..120 {
+        for y in 0..50 {
+            let pixel = raster_pixel(&png, x, y);
+            if pixel[0] < 128 && pixel[3] > 0 {
+                inked = true;
+            }
+        }
+    }
+    assert!(inked, "tspan glyphs must leave visible ink");
+
+    let (pdf, loss) = svg_to_pdf(svg.as_bytes(), fonts).expect("tspan text -> PDF");
+    assert!(pdf.starts_with(b"%PDF-"));
+    assert!(pdf.windows(10).any(|window| window == b"/ToUnicode"));
+    assert!(pdf.windows(10).any(|window| window == b"/FontFile2"));
+    assert!(!loss.to_string().contains("font-missing"), "{loss}");
+}
