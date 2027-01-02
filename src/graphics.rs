@@ -23,7 +23,9 @@
 use std::sync::Arc;
 
 use eikogram::ToDrawing;
+use eikogram_svg::doc_style;
 use eikogram_svg::eikogram::SvgSource;
+use eikogram_svg::simple_css::{self, StyleSheet};
 use eikogram_svg::{Document as SvgDocument, Element, Node, Profile as SvgProfile};
 
 use crate::{convert, surface_from_legacy, surface_to, Error, Format, LossReport};
@@ -235,13 +237,14 @@ fn preprocess_svg_embedded_images(svg: &[u8]) -> Result<(String, LossReport), Er
         format: Format::Svg,
         detail: error.to_string(),
     })?;
+    let sheet = svg_stylesheet(&document);
     let mut changed = false;
     let mut loss = LossReport::faithful();
     if let Some(root) = document.root.as_mut() {
         if normalize_svg_root_size(root) {
             changed = true;
         }
-        visit_svg_element(root, &mut changed, &mut loss)?;
+        visit_svg_element(root, &sheet, &mut changed, &mut loss)?;
     }
     if !changed {
         return Ok((source.to_string(), loss));
@@ -281,11 +284,60 @@ fn format_svg_number(value: f64) -> String {
     }
 }
 
+fn svg_stylesheet(document: &SvgDocument) -> StyleSheet {
+    let mut sheet = StyleSheet::default();
+    let Some(root) = document.root.as_ref() else {
+        return sheet;
+    };
+    let mut css = String::new();
+    collect_style_text(root, &mut css);
+    if !css.trim().is_empty() && simple_css::parse(&css, &mut sheet).is_ok() {
+        sheet.index();
+    }
+    sheet
+}
+
+fn collect_style_text(element: &Element, css: &mut String) {
+    if element.local_name() == "style" {
+        collect_node_text(element, css);
+        return;
+    }
+    for child in &element.children {
+        if let Node::Element(child) = child {
+            collect_style_text(child, css);
+        }
+    }
+}
+
+fn collect_node_text(element: &Element, text: &mut String) {
+    for child in &element.children {
+        match child {
+            Node::Text(value) => text.push_str(&value.0),
+            Node::CData(value) => text.push_str(value),
+            Node::Element(child) => collect_node_text(child, text),
+            _ => {}
+        }
+    }
+}
+
 fn visit_svg_element(
     element: &mut Element,
+    sheet: &StyleSheet,
     changed: &mut bool,
     loss: &mut LossReport,
 ) -> Result<(), Error> {
+    let declared = doc_style::declared(element, sheet, |_| true);
+    let mut keys: Vec<String> = declared.keys().cloned().collect();
+    keys.sort();
+    for key in keys {
+        let Some(value) = declared.get(&key) else {
+            continue;
+        };
+        if element.attribute(&key) != Some(value.as_str()) {
+            element.set_attribute(&key, value);
+            *changed = true;
+        }
+    }
     if element.local_name() == "image" {
         for attribute in ["href", "xlink:href"] {
             let Some(value) = element.attribute(attribute).map(str::to_string) else {
@@ -310,7 +362,7 @@ fn visit_svg_element(
     }
     for child in &mut element.children {
         if let Node::Element(child) = child {
-            visit_svg_element(child, changed, loss)?;
+            visit_svg_element(child, sheet, changed, loss)?;
         }
     }
     Ok(())
