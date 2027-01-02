@@ -29,6 +29,9 @@ jobs:
       - name: Run tests
         run: cargo test --locked
 
+      - name: Conversion matrix performance budget
+        run: cargo test --locked --test matrix conversion_matrix_within_perf_budget -- --ignored --nocapture
+
   wasm:
     name: WebAssembly (npm)
     runs-on: ubuntu-latest
