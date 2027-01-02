@@ -434,9 +434,9 @@ dependencies = [
 
 [[package]]
 name = "eikogram"
-version = "0.1.9"
+version = "0.1.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f9003b5894f115b895170fb2059f9b6786aee1db729f557f802f4f10a4da74c"
+checksum = "f574353d71a49097421ef39d7371146fb221c1967dc2bca580f06128392a2e47"
 dependencies = [
  "eikopixel 0.1.1",
  "eikopixel-png",
@@ -507,9 +507,9 @@ dependencies = [
 
 [[package]]
 name = "eikogram-svg"
-version = "0.2.7"
+version = "0.2.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b82854e90e96c02bee0f58f8b969781494b4997ce7fa4ac8b438703c2a478afe"
+checksum = "20ab98c08fa83550b8322521f9ae27f455d43d65d21a1b3475d9186b726fee1b"
 dependencies = [
  "data-url",
  "eikogram",
