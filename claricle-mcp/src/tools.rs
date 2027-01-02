@@ -378,6 +378,7 @@ impl ToolError {
             ToolError::Hub(claricle::Error::NoConformLens { .. }) => "no_conform_lens",
             ToolError::Hub(claricle::Error::UnknownProfile { .. }) => "unknown_profile",
             ToolError::Hub(claricle::Error::NoRepair { .. }) => "no_repair",
+            ToolError::Hub(claricle::Error::Image { .. }) => "image",
             ToolError::Hub(claricle::Error::C2paUnsupportedFormat { .. }) => {
                 "c2pa_unsupported_format"
             }
@@ -407,6 +408,7 @@ impl ToolError {
             ToolError::Hub(claricle::Error::NoConformLens { .. }) => "NoConformLens",
             ToolError::Hub(claricle::Error::UnknownProfile { .. }) => "UnknownProfile",
             ToolError::Hub(claricle::Error::NoRepair { .. }) => "NoRepair",
+            ToolError::Hub(claricle::Error::Image { .. }) => "ImageError",
             ToolError::Hub(claricle::Error::C2paUnsupportedFormat { .. }) => {
                 "C2paUnsupportedFormat"
             }
@@ -457,6 +459,9 @@ impl ToolError {
             }
             ToolError::Hub(claricle::Error::NoRepair { format }) => {
                 body.insert("format".into(), format.name().into());
+            }
+            ToolError::Hub(claricle::Error::Image { detail }) => {
+                body.insert("detail".into(), detail.clone().into());
             }
             ToolError::Hub(claricle::Error::C2paUnsupportedFormat { format }) => {
                 body.insert("format".into(), format.name().into());

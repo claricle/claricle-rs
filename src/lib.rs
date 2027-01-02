@@ -306,7 +306,12 @@ pub use c2pa::{
     C2paValidationReport, C2PA_MAX_MANIFEST_BYTES,
 };
 pub mod emf_conform;
+pub mod graphics;
 pub mod png_conform;
+
+pub use graphics::{
+    convert_webp_to_png, image_metrics, rasterize_svg, svg_to_pdf, ImageMetrics, SvgRasterOptions,
+};
 
 /// A supported vector/raster/matrix format on the hub's boundary.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -523,6 +528,8 @@ pub enum Error {
     UnknownProfile { format: Format, profile: String },
     /// The format has no deterministic repair in the hub (repair is SVG-only).
     NoRepair { format: Format },
+    /// A graphics helper could not decode or measure the supplied image.
+    Image { detail: String },
     /// The format has no C2PA manifest binding in the hub (PNG, JPEG and PDF
     /// have one).
     C2paUnsupportedFormat { format: Format },
@@ -581,6 +588,7 @@ impl fmt::Display for Error {
             Error::NoRepair { format } => {
                 write!(f, "format {format} is not supported for repair")
             }
+            Error::Image { detail } => write!(f, "image error: {detail}"),
             Error::C2paUnsupportedFormat { format } => {
                 write!(f, "format {format} has no C2PA manifest binding")
             }
